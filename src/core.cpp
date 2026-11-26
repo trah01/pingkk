@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdlib>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -479,6 +480,11 @@ std::vector<std::string> currentDnsServers() {
     }
     CFRelease(store);
     if (servers.empty()) appendResolvConfServers(servers);
+#elif defined(__ANDROID__)
+    const char* dns = std::getenv("PINGKK_DNS");
+    std::istringstream addresses(dns ? dns : "");
+    std::string address;
+    while (addresses >> address) appendUnique(servers, address);
 #else
     appendResolvConfServers(servers);
 #endif

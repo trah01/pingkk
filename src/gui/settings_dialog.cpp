@@ -12,7 +12,9 @@
 SettingsDialog::SettingsDialog(bool english, const std::function<void()>& install, QWidget* parent)
     : QDialog(parent) {
     setWindowTitle(english ? "Settings" : QString::fromUtf8("设置"));
+#ifndef Q_OS_ANDROID
     setMinimumWidth(360);
+#endif
     QFormLayout* layout = new QFormLayout(this);
     layout->setContentsMargins(20, 20, 20, 20);
     layout->setSpacing(12);
@@ -25,10 +27,12 @@ SettingsDialog::SettingsDialog(bool english, const std::function<void()>& instal
     status->setAccessibleName(english ? "Update status" : QString::fromUtf8("更新状态"));
     layout->addRow(check);
     layout->addRow(status);
+#ifndef Q_OS_ANDROID
     QPushButton* installButton = new QPushButton(english ? "Install CLI" : QString::fromUtf8("安装命令行工具"));
     layout->addRow(installButton);
     connect(installButton, &QPushButton::clicked, this, [install]() { install(); });
 
+#endif
     QPushButton* project = new QPushButton(english ? "Project website" : QString::fromUtf8("项目地址"));
     layout->addRow(project);
     connect(project, &QPushButton::clicked, this, []() {

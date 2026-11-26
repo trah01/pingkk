@@ -102,6 +102,12 @@ curl -fsSL https://he.sb/pingkk.sh | PINGKK_PREFIX="$HOME/apps/pingkk" sh
 
 Windows 单文件版也支持 `程序.exe --extract 新目录`，用于保留解压文件或替换 Qt 动态库；随后可直接运行目录内的 `pingkk-gui.exe`。目标目录必须尚不存在。
 
+### Android 版
+
+在 Qt Creator 中打开根目录的 `CMakeLists.txt`，选择 Qt 6.8 或更高版本的 **Android arm64-v8a** 套件。在「设备 → Android」中配置该套件要求的 JDK、SDK 和 NDK，连接已开启 USB 调试的手机，选择 `pingkk_gui` 并运行，即可构建和安装调试 APK。检查更新使用 HTTPS，打包时需为 Qt Network 配置适配该套件的 Android OpenSSL 库。
+
+手机端提供相同的七种诊断模式、IPv4 / IPv6、持续测试和高级输出。「保存报告」可将当前结果保存为 PNG。诊断程序已随应用安装，设置页省略桌面端的系统命令行安装入口。
+
 ### macOS 打开方式
 
 macOS 版本不使用 Apple Developer ID 和公证。解压后若系统提示无法验证应用，请打开“终端”，进入 `pingkk.app` 所在目录并执行：
