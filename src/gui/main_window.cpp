@@ -44,6 +44,13 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#ifdef Q_OS_ANDROID
+#include <QJniEnvironment>
+#include <QJniObject>
+#include <QScrollArea>
+#include <QUrl>
+#endif
+
 #ifdef Q_OS_WIN
 #define NOMINMAX
 #include <windows.h>
@@ -77,9 +84,11 @@ protected:
 
     void showPopup() {
         QComboBox::showPopup();
+#ifndef Q_OS_ANDROID
         QWidget* popup = view()->window();
         popup->setFixedWidth(width());
         popup->move(mapToGlobal(QPoint(0, height() + 4)));
+#endif
     }
 };
 
@@ -386,8 +395,10 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 void MainWindow::buildInterface() {
+#ifndef Q_OS_ANDROID
     setMinimumSize(800, 460);
     resize(840, 540);
+#endif
 
     QWidget* central = new QWidget(this);
     QVBoxLayout* root = new QVBoxLayout(central);
@@ -409,8 +420,16 @@ void MainWindow::buildInterface() {
     ipVersionCombo_->setProperty("compact", true);
     ipVersionCombo_->addItems(QStringList() << "IPv4" << "IPv6");
     configureComboBox(ipVersionCombo_);
+#ifdef Q_OS_ANDROID
+    currentIpValue_->setWordWrap(true);
+    QHBoxLayout* addressBar = new QHBoxLayout;
+    addressBar->addWidget(currentIpTitle_);
+    addressBar->addWidget(currentIpValue_, 1);
+    root->addLayout(addressBar);
+#else
     topBar->addWidget(currentIpTitle_);
     topBar->addWidget(currentIpValue_);
+#endif
     topBar->addStretch();
     topBar->addWidget(ipVersionCombo_);
     topBar->addWidget(languageCombo_);
@@ -470,6 +489,19 @@ void MainWindow::buildInterface() {
     stopButton_->setObjectName("dangerButton");
     stopButton_->setVisible(false);
 
+#ifdef Q_OS_ANDROID
+    QGridLayout* fields = new QGridLayout;
+    fields->addWidget(targetTitle_, 0, 0);
+    fields->addWidget(httpSchemeCombo_, 0, 1);
+    fields->addWidget(targetEdit_, 1, 0, 1, 2);
+    fields->addWidget(protocolTitle_, 2, 0);
+    fields->addWidget(protocolCombo_, 2, 1);
+    fields->addWidget(portTitle_, 3, 0);
+    fields->addWidget(portEdit_, 3, 1);
+    fields->addWidget(timeoutTitle_, 4, 0);
+    fields->addWidget(timeoutSpin_, 4, 1);
+    controls->addLayout(fields);
+#else
     QHBoxLayout* addressRow = new QHBoxLayout;
     addressRow->setSpacing(10);
     addressRow->addWidget(targetTitle_);
@@ -486,14 +518,19 @@ void MainWindow::buildInterface() {
     functionRow->addWidget(timeoutTitle_);
     functionRow->addWidget(timeoutSpin_);
     functionRow->addStretch();
+#endif
     QHBoxLayout* testButtons = new QHBoxLayout;
     testButtons->setContentsMargins(0, 0, 0, 0);
     testButtons->setSpacing(8);
     testButtons->addWidget(singleButton_);
     testButtons->addWidget(continuousButton_);
     testButtons->addWidget(stopButton_);
+#ifdef Q_OS_ANDROID
+    controls->addLayout(testButtons);
+#else
     functionRow->addLayout(testButtons);
     controls->addLayout(functionRow);
+#endif
     httpProxyRow_ = new QWidget;
     QHBoxLayout* proxyRow = new QHBoxLayout(httpProxyRow_);
     proxyRow->setContentsMargins(0, 0, 0, 0);
@@ -528,6 +565,10 @@ void MainWindow::buildInterface() {
     outputHeader->addWidget(outputTitle_);
     outputHeader->addWidget(advancedCheckBox_);
     outputHeader->addStretch();
+#ifdef Q_OS_ANDROID
+    root->addLayout(outputHeader);
+    outputHeader = new QHBoxLayout;
+#endif
     outputHeader->addWidget(exportButton_);
     outputHeader->addWidget(clearButton_);
     root->addLayout(outputHeader);
@@ -543,7 +584,16 @@ void MainWindow::buildInterface() {
     outputArea->setSpacing(4);
     outputArea->addWidget(outputEdit_, 1);
     root->addLayout(outputArea, 1);
+#ifdef Q_OS_ANDROID
+    outputEdit_->setMinimumHeight(160);
+    QScrollArea* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(central);
+    setCentralWidget(scroll);
+#else
     setCentralWidget(central);
+#endif
 
     setStyleSheet(pingkk::gui::mainWindowStyle());
 
@@ -629,12 +679,20 @@ void MainWindow::updateTexts() {
         english_ ? "Show packet size, loss, latency range, variation, HTTP first-byte time, and detailed statistics."
                  : QString::fromUtf8("显示单包大小、丢包率、时延范围、波动、HTTP 首字节耗时和详细统计。"));
     exportButton_->setText(english_ ? "Copy report" : QString::fromUtf8("一键导出"));
+#ifdef Q_OS_ANDROID
+    exportButton_->setText(english_ ? "Save report" : QString::fromUtf8("保存报告"));
+#endif
     clearButton_->setText(english_ ? "Clear" : QString::fromUtf8("清空"));
     updateProtocolFields(protocolCombo_->currentIndex());
 }
 
 QString MainWindow::commandPath() const {
-#ifdef Q_OS_WIN
+#ifdef Q_OS_ANDROID
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    const auto info = context.callObjectMethod("getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
+    return QDir(info.getObjectField("nativeLibraryDir", "Ljava/lang/String;").toString())
+        .filePath("libpingkk_cli.so");
+#elif defined(Q_OS_WIN)
     return QDir(QCoreApplication::applicationDirPath()).filePath("pingkk.exe");
 #elif defined(Q_OS_MACOS) || defined(Q_OS_MAC)
     return QDir(QCoreApplication::applicationDirPath()).filePath("pingkk-cli");
@@ -726,6 +784,23 @@ void MainWindow::startTest(bool continuous) {
     unknownCount_ = 0;
     pendingOutputLine_.clear();
     setRunning(true);
+#ifdef Q_OS_ANDROID
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    const auto values = QJniObject::callStaticObjectMethod(
+        "cn/trah/pingkk/NetworkInfo", "snapshot",
+        "(Landroid/content/Context;)[Ljava/lang/String;", context.object());
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert("LD_LIBRARY_PATH", QFileInfo(executable).absolutePath());
+    if (values.isValid()) {
+        QJniEnvironment env;
+        const char* keys[] = {"PINGKK_DNS", "PINGKK_GATEWAY4", "PINGKK_GATEWAY6", "PINGKK_PROXY"};
+        for (int index = 0; index < 4; ++index) {
+            auto value = env->GetObjectArrayElement(values.object<jobjectArray>(), index);
+            environment.insert(keys[index], QJniObject::fromLocalRef(value).toString());
+        }
+    }
+    process_->setProcessEnvironment(environment);
+#endif
     process_->start(executable, arguments);
     if (!process_->waitForStarted(3000)) {
         setRunning(false);
@@ -1179,12 +1254,32 @@ void MainWindow::copyReportImage() {
     }
     painter.end();
 
+#ifdef Q_OS_ANDROID
+    const QString title = english_ ? "Save report" : QString::fromUtf8("保存报告");
+    const QUrl url = QFileDialog::getSaveFileUrl(this, title, QUrl::fromLocalFile("pingkk.png"), "PNG (*.png)");
+    if (url.isEmpty()) return;
+    QFile file(url.isLocalFile() ? url.toLocalFile() : url.toString());
+    const bool saved = file.open(QIODevice::WriteOnly) && report.save(&file, "PNG") && file.flush();
+    file.close();
+    if (!saved) {
+        showTextMessage(this, title, english_ ? "Save failed." : QString::fromUtf8("保存失败。"));
+        return;
+    }
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    const auto uri = QJniObject::fromString(url.toString(QUrl::FullyEncoded));
+    const bool copied = url.scheme() == "content" && QJniObject::callStaticMethod<jboolean>(
+        "cn/trah/pingkk/NetworkInfo", "copyReport", "(Landroid/content/Context;Ljava/lang/String;)Z",
+        context.object(), uri.object());
+    showTextMessage(this, title, copied ? (english_ ? "Report saved and copied." : QString::fromUtf8("报告已保存并复制，可粘贴发送。"))
+                                        : (english_ ? "Report saved." : QString::fromUtf8("报告已保存。")));
+#else
     QApplication::clipboard()->setImage(report);
     showTextMessage(
         this,
         english_ ? "Report copied" : QString::fromUtf8("导出完成"),
         english_ ? "The report image is in the clipboard and ready to paste."
                  : QString::fromUtf8("报告图片已复制到剪切板，可以直接粘贴发送。"));
+#endif
 }
 
 void MainWindow::clearOutput() {

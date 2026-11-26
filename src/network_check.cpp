@@ -555,6 +555,10 @@ std::vector<DnsLookupResult> compareDns(const std::string& input,
 }
 
 std::string defaultGateway(IpVersion version) {
+#ifdef __ANDROID__
+    const char* gateway = std::getenv(version == IpVersion::V6 ? "PINGKK_GATEWAY6" : "PINGKK_GATEWAY4");
+    return gateway && *gateway ? gateway : pingkk::text("未知");
+#endif
     if (version == IpVersion::V6) return ipv6Gateway();
 #ifdef _WIN32
     MIB_IPFORWARDROW route;
@@ -606,6 +610,10 @@ std::string defaultGateway(IpVersion version) {
 
 std::vector<std::string> currentProxySettings() {
     std::vector<std::string> proxies;
+#ifdef __ANDROID__
+    const char* proxy = std::getenv("PINGKK_PROXY");
+    if (proxy && *proxy) appendUnique(proxies, proxy);
+#endif
     const char* names[] = {"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY",
                            "https_proxy", "http_proxy", "all_proxy"};
     for (std::size_t index = 0; index < sizeof(names) / sizeof(names[0]); ++index) {

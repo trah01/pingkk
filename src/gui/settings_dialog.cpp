@@ -21,7 +21,9 @@
 SettingsDialog::SettingsDialog(bool english, const std::function<void()>& install, QWidget* parent)
     : QDialog(parent) {
     setWindowTitle(english ? "Settings" : QString::fromUtf8("设置"));
+#ifndef Q_OS_ANDROID
     setMinimumWidth(400);
+#endif
     QVBoxLayout* root = new QVBoxLayout(this);
     root->setContentsMargins(24, 20, 24, 20);
     root->setSpacing(14);
@@ -89,6 +91,9 @@ SettingsDialog::SettingsDialog(bool english, const std::function<void()>& instal
     QHBoxLayout* links = new QHBoxLayout;
     links->setSpacing(8);
     links->addWidget(installButton);
+#ifdef Q_OS_ANDROID
+    installButton->hide();
+#endif
     links->addWidget(project);
     links->addStretch(1);
     root->addLayout(links);
@@ -140,6 +145,9 @@ SettingsDialog::SettingsDialog(bool english, const std::function<void()>& instal
                 download->show();
                 channel->setEnabled(false);
                 connect(download, &QPushButton::clicked, this, [=]() {
+#ifdef Q_OS_ANDROID
+                    QDesktopServices::openUrl(downloadUrl);
+#else
                     download->setEnabled(false);
                     if (download->property("prepared").toBool()) {
                         installer->restart();
@@ -148,6 +156,7 @@ SettingsDialog::SettingsDialog(bool english, const std::function<void()>& instal
                         progress->show();
                         installer->start(tag, downloadUrl, selected == "auto");
                     }
+#endif
                 });
                 check->hide();
             } else if (QVersionNumber::compare(latest, QVersionNumber::fromString(PINGKK_VERSION)) < 0) {

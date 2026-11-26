@@ -9,7 +9,12 @@ project(pingkk VERSION 1.0.9 LANGUAGES CXX)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 option(PINGKK_BUILD_GUI "构建 Qt 图形界面" ON)
-set(PINGKK_QT_MAJOR "5" CACHE STRING "Qt major version; prefer Qt 5 for compatibility")
+if(ANDROID)
+    set(default_qt_major 6)
+else()
+    set(default_qt_major 5)
+endif()
+set(PINGKK_QT_MAJOR "${default_qt_major}" CACHE STRING "Qt major version; prefer Qt 5 for compatibility")
 set_property(CACHE PINGKK_QT_MAJOR PROPERTY STRINGS 5 6)
 file(WRITE "${CMAKE_BINARY_DIR}/pingkk-version.txt" "${PROJECT_VERSION}\n")
 
@@ -95,7 +100,12 @@ if(WIN32)
 endif()
 
 if(PINGKK_BUILD_GUI)
-    if(PINGKK_QT_MAJOR STREQUAL "5")
+    if(ANDROID)
+        if(NOT PINGKK_QT_MAJOR STREQUAL "6")
+            message(FATAL_ERROR "Android requires Qt 6.8 or later")
+        endif()
+        find_package(Qt6 6.8 COMPONENTS Widgets Network REQUIRED)
+    elseif(PINGKK_QT_MAJOR STREQUAL "5")
         find_package(Qt5 5.11 COMPONENTS Widgets Network REQUIRED)
     elseif(PINGKK_QT_MAJOR STREQUAL "6")
         find_package(Qt6 6.2 COMPONENTS Widgets Network REQUIRED)
@@ -108,7 +118,7 @@ if(PINGKK_BUILD_GUI)
         if(APPLE)
             set(CMAKE_MACOSX_BUNDLE ON)
         endif()
-        add_executable(pingkk_gui
+        set(gui_sources
             src/gui/main.cpp
             src/gui/main_window.cpp
             src/gui/main_window.h
@@ -126,6 +136,12 @@ if(PINGKK_BUILD_GUI)
             src/gui/update_installer.h
             src/gui/resources.qrc
         )
+        if(ANDROID)
+            qt_add_executable(pingkk_gui MANUAL_FINALIZATION ${gui_sources})
+            include(packaging/android/package.cmake)
+        else()
+            add_executable(pingkk_gui ${gui_sources})
+        endif()
         if(WIN32)
             target_sources(pingkk_gui PRIVATE
                 src/gui/windows.rc
@@ -154,7 +170,7 @@ if(PINGKK_BUILD_GUI)
                 MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
                 MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
             )
-        else()
+        elseif(NOT ANDROID)
             set_target_properties(pingkk_gui PROPERTIES OUTPUT_NAME pingkk-gui)
         endif()
         target_link_libraries(pingkk_gui PRIVATE
@@ -163,6 +179,9 @@ if(PINGKK_BUILD_GUI)
             Qt${PINGKK_QT_MAJOR}::Network
         )
         add_dependencies(pingkk_gui pingkk)
+        if(ANDROID)
+            qt_finalize_executable(pingkk_gui)
+        endif()
         if(APPLE)
             add_custom_command(TARGET pingkk_gui POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -177,7 +196,7 @@ if(PINGKK_BUILD_GUI)
 endif()
 
 install(TARGETS pingkk RUNTIME DESTINATION bin)
-if(TARGET pingkk_gui)
+if(TARGET pingkk_gui AND NOT ANDROID)
     install(TARGETS pingkk_gui
         RUNTIME DESTINATION bin
         BUNDLE DESTINATION .
