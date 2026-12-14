@@ -396,7 +396,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: 检出同步脚本
+      - name: 检出发布脚本
         uses: actions/checkout@v4
         with:
           sparse-checkout: scripts
@@ -439,12 +439,15 @@ jobs:
             gh release create "$GITHUB_REF_NAME" release-files/* \
               --verify-tag --generate-notes --title "pingkk $GITHUB_REF_NAME"
           fi
+          gh release view "$GITHUB_REF_NAME" --json body --jq '.body // ""' > release-notes.md
 
-      # 同一批文件同步到 Forgejo，供国内服务器拉取。
-      # 需在仓库 Secrets 中配置 FORGEJO_REPO_URL（仓库网址）和 FORGEJO_TOKEN（仓库写入权限）。
-      - name: 同步到 Forgejo Release
+      # 推送 v* 标签时自动发布到 AdminHub（需在 GitHub Secrets 配置 ADMINHUB_ADMIN_URL 与 ADMINHUB_RELEASE_TOKEN）。
+      # 若需上传到指定外部存储（如 AList / S3），可额外配置 ADMINHUB_STORAGE_PROFILE_ID。
+      - name: 发布到 AdminHub
         shell: bash
         env:
-          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
-          FORGEJO_REPO_URL: ${{ secrets.FORGEJO_REPO_URL }}
-        run: scripts/sync_forgejo_release.sh "${GITHUB_REF_NAME}" "${GITHUB_SHA}" release-files
+          ADMINHUB_ADMIN_URL: ${{ secrets.ADMINHUB_ADMIN_URL }}
+          ADMINHUB_RELEASE_TOKEN: ${{ secrets.ADMINHUB_RELEASE_TOKEN }}
+          ADMINHUB_STORAGE_PROFILE_ID: ${{ secrets.ADMINHUB_STORAGE_PROFILE_ID }}
+          ADMINHUB_APP_KEY: pingkk
+        run: bash scripts/publish_adminhub_release.sh "${GITHUB_REF_NAME}" release-files release-notes.md
