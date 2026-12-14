@@ -1,6 +1,8 @@
 #ifndef PINGKK_UPDATE_INSTALLER_H
 #define PINGKK_UPDATE_INSTALLER_H
 
+#include "update_check.h"
+
 #include <QObject>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -14,8 +16,9 @@ class UpdateInstaller : public QObject {
 public:
     explicit UpdateInstaller(bool english, QObject* parent);
     ~UpdateInstaller();
-    // fallback: retry from the domestic mirror when GitHub fails (automatic channel).
-    void start(const QString& version, const QUrl& source, bool fallback);
+
+    bool canSelfUpdate(const UpdateCheckResult& update) const;
+    void start(const UpdateCheckResult& update);
     bool restart();
 
 signals:
@@ -25,9 +28,9 @@ signals:
     void failed(const QString& message);
 
 private:
-    bool selectPackage();
-    void download(bool github);
-    void downloadPackage(const QUrl& base, bool github, const QByteArray& checksum);
+    bool detectInstallTarget(QString& kind, QString& target, QString& defaultAsset) const;
+    bool packageMatchesKind(const QString& kind, const QString& fileName, const QString& packageType) const;
+    void downloadPackage(const QUrl& downloadUrl, const QByteArray& checksum);
     void prepare();
     void runPreparation(const QString& command, const QStringList& arguments, bool verify);
     void fail(const QString& message);
@@ -35,7 +38,6 @@ private:
 
     bool english_;
     bool ready_ = false;
-    bool fallback_ = false;
     QString version_;
     QString kind_;
     QString target_;
@@ -44,7 +46,7 @@ private:
     QString package_;
     QString extracted_;
     std::unique_ptr<QTemporaryDir> work_;
-    UpdateTransfer* transfer_ = NULL;
+    UpdateTransfer* transfer_ = nullptr;
     QProcess process_;
 };
 

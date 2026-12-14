@@ -41,6 +41,7 @@
 #include <QTextBlockFormat>
 #include <QTextCharFormat>
 #include <QTextCursor>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -382,6 +383,7 @@ MainWindow::MainWindow(QWidget* parent)
       httpTimeoutMilliseconds_(10000),
       otherTimeoutMilliseconds_(1000),
       process_(new QProcess(this)),
+      autoUpdateCheck_(nullptr),
       lastOutputWasBlank_(false) {
     buildInterface();
     const QString localAddress = QString::fromStdString(pingkk::primaryLocalAddress());
@@ -392,6 +394,7 @@ MainWindow::MainWindow(QWidget* parent)
     process_->setProcessChannelMode(QProcess::MergedChannels);
     connect(process_, SIGNAL(readyReadStandardOutput()), this, SLOT(readProcessOutput()));
     connect(process_, SIGNAL(finished(int,QProcess::ExitStatus)), this, SLOT(processFinished(int)));
+    scheduleAutoUpdateCheck();
 }
 
 void MainWindow::buildInterface() {
@@ -670,7 +673,10 @@ void MainWindow::updateTexts() {
                   : (english_ ? "Test once" : QString::fromUtf8("单次测试")));
     continuousButton_->setText(english_ ? "Test continuously" : QString::fromUtf8("持续测试"));
     stopButton_->setText(english_ ? "Stop" : QString::fromUtf8("停止测试"));
-    settingsButton_->setText(english_ ? "Settings" : QString::fromUtf8("设置"));
+    settingsButton_->setText(
+        availableUpdate_.hasUpdate
+            ? (english_ ? "Settings · Update" : QString::fromUtf8("设置 · 有新版本"))
+            : (english_ ? "Settings" : QString::fromUtf8("设置")));
     fitComboBoxText(languageCombo_);
     fitComboBoxText(ipVersionCombo_);
     outputTitle_->setText(english_ ? "Output" : QString::fromUtf8("日志输出"));
@@ -1016,8 +1022,53 @@ void MainWindow::showInputError(const QString& message) {
 }
 
 void MainWindow::showSettings() {
-    SettingsDialog dialog(english_, [this]() { installCommandLineTool(); }, this);
+    SettingsDialog dialog(english_, [this]() { installCommandLineTool(); }, this, availableUpdate_);
     dialog.exec();
+}
+
+void MainWindow::scheduleAutoUpdateCheck() {
+    if (QApplication::arguments().contains("--smoke-test") || !UpdateCheck::isAutoCheckEnabled()) {
+        return;
+    }
+    QTimer::singleShot(1500, this, [this]() {
+        if (!UpdateCheck::isAutoCheckEnabled()) return;
+        if (!autoUpdateCheck_) {
+            autoUpdateCheck_ = new UpdateCheck(this);
+        }
+        autoUpdateCheck_->start([this](const UpdateCheckResult& result) {
+            handleAutoUpdateResult(result);
+        });
+    });
+}
+
+void MainWindow::handleAutoUpdateResult(const UpdateCheckResult& result) {
+    if (!result.ok || !result.hasUpdate) return;
+    availableUpdate_ = result;
+    updateTexts();
+
+    QString message = result.forceUpdate
+        ? (english_ ? QString("Version v%1 is available (required update). Open Settings to update now?")
+                          .arg(result.latestVersion)
+                    : QString::fromUtf8("发现新版本 v%1（重要更新），是否前往设置更新？")
+                          .arg(result.latestVersion))
+        : (english_ ? QString("Version v%1 is available. Open Settings to update?")
+                          .arg(result.latestVersion)
+                    : QString::fromUtf8("发现新版本 v%1，是否前往设置更新？")
+                          .arg(result.latestVersion));
+    if (!result.releaseNotes.isEmpty()) {
+        const QString notes = result.releaseNotes.size() <= 240
+            ? result.releaseNotes
+            : result.releaseNotes.left(240).trimmed() + QStringLiteral("...");
+        message += "\n\n" + notes;
+    }
+    if (confirmTextMessage(
+            this,
+            english_ ? "Update available" : QString::fromUtf8("发现新版本"),
+            message,
+            english_ ? "Update now" : QString::fromUtf8("前往更新"),
+            english_ ? "Later" : QString::fromUtf8("稍后"))) {
+        showSettings();
+    }
 }
 
 void MainWindow::installCommandLineTool() {

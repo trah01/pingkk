@@ -1,5 +1,4 @@
 #include "update_installer.h"
-#include "update_check.h"
 #include "update_transfer.h"
 #include "pingkk/version.h"
 
@@ -14,6 +13,18 @@
 #include <QSysInfo>
 #include <QTimer>
 #include <QVersionNumber>
+
+namespace {
+bool isValidSha256(const QString& value) {
+    static const QRegularExpression digest("^[0-9a-f]{64}$");
+    return digest.match(value.trimmed().toLower()).hasMatch();
+}
+
+bool isValidVersion(const QString& value) {
+    static const QRegularExpression valid("^[0-9]+(?:\\.[0-9]+){1,3}(?:-[0-9A-Za-z.-]+)?$");
+    return valid.match(value).hasMatch();
+}
+}  // namespace
 
 UpdateInstaller::UpdateInstaller(bool english, QObject* parent)
     : QObject(parent), english_(english) {}
@@ -35,17 +46,24 @@ void UpdateInstaller::fail(const QString& reason) {
     emit failed(reason);
 }
 
-bool UpdateInstaller::selectPackage() {
+bool UpdateInstaller::detectInstallTarget(QString& kind, QString& target, QString& defaultAsset) const {
     const QString directory = QCoreApplication::applicationDirPath();
     const QString architecture = QSysInfo::buildCpuArchitecture();
-#if defined(Q_OS_MACOS) || defined(Q_OS_MAC)
+#if defined(Q_OS_ANDROID)
+    Q_UNUSED(directory);
+    Q_UNUSED(architecture);
+    Q_UNUSED(kind);
+    Q_UNUSED(target);
+    Q_UNUSED(defaultAsset);
+    return false;
+#elif defined(Q_OS_MACOS) || defined(Q_OS_MAC)
     QDir root(directory);
     root.cdUp();
     root.cdUp();
-    target_ = root.absolutePath();
-    if (!target_.endsWith(".app") || !QFileInfo::exists(root.filePath("Contents/Info.plist"))) return false;
-    kind_ = "macos";
-    asset_ = architecture == "arm64" ? "pingkk-macos-arm64-gui.zip" : "pingkk-macos-intel-gui.zip";
+    target = root.absolutePath();
+    if (!target.endsWith(".app") || !QFileInfo::exists(root.filePath("Contents/Info.plist"))) return false;
+    kind = "macos";
+    defaultAsset = architecture == "arm64" ? "pingkk-macos-arm64-gui.zip" : "pingkk-macos-intel-gui.zip";
 #elif defined(Q_OS_WIN)
     if (architecture != "x86_64" && architecture != "arm64") return false;
     const QString portable = qEnvironmentVariable("PINGKK_PORTABLE_EXECUTABLE");
@@ -53,57 +71,110 @@ bool UpdateInstaller::selectPackage() {
                           : QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
                               ? "pingkk-windows-x64-legacy" : "pingkk-windows-x64";
     if (!portable.isEmpty() && QFileInfo(portable).isFile()) {
-        kind_ = "windows-file";
-        target_ = QFileInfo(portable).absoluteFilePath();
-        asset_ = prefix + "-portable.exe";
+        kind = "windows-file";
+        target = QFileInfo(portable).absoluteFilePath();
+        defaultAsset = prefix + "-portable.exe";
     } else {
-        target_ = directory;
-        kind_ = QFileInfo::exists(QDir(directory).filePath("unins000.exe"))
-                    ? "windows-installer" : "windows-directory";
-        if (kind_ == "windows-directory" &&
+        target = directory;
+        kind = QFileInfo::exists(QDir(directory).filePath("unins000.exe"))
+                   ? "windows-installer" : "windows-directory";
+        if (kind == "windows-directory" &&
             (!QFileInfo::exists(QDir(directory).filePath("qt.conf")) ||
              !QFileInfo::exists(QDir(directory).filePath("platforms/qwindows.dll")))) return false;
-        asset_ = prefix + (kind_ == "windows-installer" ? "-setup.exe" : "-portable.exe");
+        defaultAsset = prefix + (kind == "windows-installer" ? "-setup.exe" : "-portable.exe");
     }
 #else
     QDir root(directory);
     root.cdUp();
-    target_ = root.absolutePath();
+    target = root.absolutePath();
     QString cpu;
     if (architecture == "x86_64") cpu = "x64";
     else if (architecture == "arm64") cpu = "arm64";
     else if (architecture == "i386" || architecture == "i686") cpu = "x86";
     else return false;
-    if (target_ == "/usr/lib/pingkk" && QFileInfo::exists("/var/lib/dpkg/info/pingkk.list")) {
-        kind_ = "linux-deb";
-        asset_ = "pingkk-linux-" + cpu + "-installer.deb";
+    if (target == "/usr/lib/pingkk" && QFileInfo::exists("/var/lib/dpkg/info/pingkk.list")) {
+        kind = "linux-deb";
+        defaultAsset = "pingkk-linux-" + cpu + "-installer.deb";
         if (QStandardPaths::findExecutable("pkexec").isEmpty() ||
             QStandardPaths::findExecutable("apt-get").isEmpty()) return false;
     } else if (QFileInfo::exists(root.filePath("run-pingkk.sh"))) {
-        kind_ = "linux-directory";
-        asset_ = "pingkk-linux-" + cpu + "-portable.tar.xz";
+        kind = "linux-directory";
+        defaultAsset = "pingkk-linux-" + cpu + "-portable.tar.xz";
     } else return false;
 #endif
     return true;
 }
 
-void UpdateInstaller::start(const QString& version, const QUrl& source, bool fallback) {
+bool UpdateInstaller::packageMatchesKind(const QString& kind,
+                                         const QString& fileName,
+                                         const QString& packageType) const {
+    const QString lowName = fileName.toLower();
+    const QString lowType = packageType.toLower();
+    if (kind == "macos") {
+        return lowName.endsWith(".zip") || (lowName.isEmpty() && lowType == "zip");
+    }
+    if (kind == "windows-installer") {
+        return (lowName.endsWith(".exe") || (lowName.isEmpty() && lowType == "exe")) &&
+               !lowName.contains("portable");
+    }
+    if (kind == "windows-file" || kind == "windows-directory") {
+        return (lowName.endsWith(".exe") || (lowName.isEmpty() && lowType == "exe")) &&
+               !lowName.contains("setup") && !lowName.contains("installer");
+    }
+    if (kind == "linux-deb") {
+        return lowName.endsWith(".deb");
+    }
+    if (kind == "linux-directory") {
+        return lowName.endsWith(".tar.xz");
+    }
+    return false;
+}
+
+bool UpdateInstaller::canSelfUpdate(const UpdateCheckResult& update) const {
+    if (!update.ok || !update.hasUpdate) return false;
+    if (!isValidVersion(update.latestVersion)) return false;
+    if (!update.downloadUrl.isValid() || update.downloadUrl.scheme() != "https") return false;
+    if (!isValidSha256(update.sha256)) return false;
+
+    QString kind;
+    QString target;
+    QString defaultAsset;
+    if (!detectInstallTarget(kind, target, defaultAsset)) return false;
+    const QString fileName = QFileInfo(update.fileName).fileName();
+    return packageMatchesKind(kind, fileName.isEmpty() ? defaultAsset : fileName, update.packageType);
+}
+
+void UpdateInstaller::start(const UpdateCheckResult& update) {
     if (transfer_ || process_.state() != QProcess::NotRunning) return;
     ready_ = false;
-    static const QRegularExpression valid("^[0-9]+\\.[0-9]+\\.[0-9]+$");
-    if (!valid.match(version).hasMatch() ||
-        QVersionNumber::compare(QVersionNumber::fromString(version),
-                               QVersionNumber::fromString(PINGKK_VERSION)) <= 0) {
+    if (!update.ok || !update.hasUpdate || !isValidVersion(update.latestVersion)) {
         fail(message("No newer version is available.", "没有可安装的新版本。"));
         return;
     }
-    version_ = version;
-    fallback_ = fallback;
-    if (!selectPackage()) {
+    if (!update.downloadUrl.isValid() || update.downloadUrl.scheme() != "https") {
+        fail(message("No valid HTTPS download link was returned.", "未获取到有效的更新下载链接。"));
+        return;
+    }
+    if (!isValidSha256(update.sha256)) {
+        fail(message("The update package has no valid checksum.", "更新包缺少有效的校验信息。"));
+        return;
+    }
+
+    QString defaultAsset;
+    if (!detectInstallTarget(kind_, target_, defaultAsset)) {
         fail(message("This installation cannot update itself. Install an official release package first; Linux DEB updates also need pkexec and apt-get.",
                      "当前安装方式无法应用内更新。请先安装官方发行包；Linux DEB 更新还需要 pkexec 和 apt-get。"));
         return;
     }
+    const QString cleanFileName = QFileInfo(update.fileName).fileName();
+    asset_ = cleanFileName.isEmpty() ? defaultAsset : cleanFileName;
+    if (!packageMatchesKind(kind_, asset_, update.packageType)) {
+        fail(message("This release package requires manual installation.",
+                     "当前更新包格式不支持应用内自动替换，请通过浏览器下载安装。"));
+        return;
+    }
+
+    version_ = update.latestVersion;
     const QString cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/updates";
     QDir().mkpath(cache);
     work_.reset(new QTemporaryDir(cache + "/pingkk-update-XXXXXX"));
@@ -114,51 +185,18 @@ void UpdateInstaller::start(const QString& version, const QUrl& source, bool fal
     }
     package_ = work_->filePath(asset_);
     extracted_ = work_->filePath("new");
-    download(source.host() == "github.com");
+    downloadPackage(update.downloadUrl, update.sha256.trimmed().toLower().toLatin1());
 }
 
-void UpdateInstaller::download(bool github) {
-    const QUrl base(github ? QString(PINGKK_PROJECT_URL "/releases/download/v%1/").arg(version_)
-                           : UpdateCheck::mirrorBase() + QString("v%1/").arg(version_));
-    emit statusChanged(message("Downloading checksums...", "正在获取更新校验信息……"));
-    transfer_ = new UpdateTransfer(base.resolved(QUrl("SHA256SUMS.txt")), QString(), false, 15000, this);
-    UpdateTransfer* transfer = transfer_;
-    connect(transfer, &QThread::finished, this, [=]() {
-        transfer_ = NULL;
-        transfer->deleteLater();
-        if (!transfer->error.isEmpty()) {
-            if (github && fallback_) { download(false); return; }
-            fail(message("Unable to download update information: ", "无法获取更新信息：") + transfer->error);
-            return;
-        }
-        QByteArray expected;
-        for (const QByteArray& line : transfer->data.split('\n')) {
-            const QList<QByteArray> fields = line.simplified().split(' ');
-            if (fields.size() == 2 && fields[1] == asset_.toUtf8()) {
-                if (!expected.isEmpty()) { expected.clear(); break; }
-                expected = fields[0].toLower();
-            }
-        }
-        static const QRegularExpression digest("^[0-9a-f]{64}$");
-        if (!digest.match(QString::fromLatin1(expected)).hasMatch()) {
-            fail(message("The update package has no valid checksum.", "更新包缺少有效的校验信息。"));
-            return;
-        }
-        downloadPackage(base, github, expected);
-    });
-    transfer->start();
-}
-
-void UpdateInstaller::downloadPackage(const QUrl& base, bool github, const QByteArray& checksum) {
+void UpdateInstaller::downloadPackage(const QUrl& downloadUrl, const QByteArray& checksum) {
     emit statusChanged(message("Downloading update...", "正在下载更新……"));
-    transfer_ = new UpdateTransfer(base.resolved(QUrl(asset_)), package_, false, 1800000, this);
+    transfer_ = new UpdateTransfer(downloadUrl, package_, false, 1800000, this);
     UpdateTransfer* transfer = transfer_;
     connect(transfer, &UpdateTransfer::progress, this, &UpdateInstaller::progress);
     connect(transfer, &QThread::finished, this, [=]() {
-        transfer_ = NULL;
+        transfer_ = nullptr;
         transfer->deleteLater();
         if (!transfer->error.isEmpty()) {
-            if (github && fallback_) { download(false); return; }
             fail(message("Download failed: ", "下载失败：") + transfer->error);
             return;
         }

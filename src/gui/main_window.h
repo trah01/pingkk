@@ -1,6 +1,8 @@
 #ifndef PINGKK_MAIN_WINDOW_H
 #define PINGKK_MAIN_WINDOW_H
 
+#include "update_check.h"
+
 #include <QMainWindow>
 #include <QString>
 
@@ -43,6 +45,8 @@ private:
     void showInputError(const QString& message);
     void appendOutputLine(const QString& line);
     void handleOutputLine(const QString& line);
+    void scheduleAutoUpdateCheck();
+    void handleAutoUpdateResult(const UpdateCheckResult& result);
 
     bool english_;
     bool stopRequested_;
@@ -77,6 +81,8 @@ private:
     QPushButton* clearButton_;
     QPlainTextEdit* outputEdit_;
     QProcess* process_;
+    UpdateCheck* autoUpdateCheck_;
+    UpdateCheckResult availableUpdate_;
     QString pendingOutputLine_;
     bool lastOutputWasBlank_;
 };
