@@ -22,7 +22,8 @@ void TimeoutSpinBox::paintEvent(QPaintEvent* event) {
             up ? QStyle::SC_SpinBoxUp : QStyle::SC_SpinBoxDown, this);
         const bool available = isEnabled() &&
             (stepEnabled() & (up ? StepUpEnabled : StepDownEnabled));
-        QPen pen{QColor(available ? pingkk::gui::colors::muted : pingkk::gui::colors::border)};
+        const pingkk::gui::ThemePalette& pal = pingkk::gui::currentPalette();
+        QPen pen{QColor(available ? pal.ink2 : pal.lineStrong)};
         pen.setWidthF(1.3);
         pen.setCapStyle(Qt::RoundCap);
         pen.setJoinStyle(Qt::RoundJoin);

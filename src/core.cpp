@@ -1,33 +1,18 @@
 #include "pingkk/language.h"
 #include "pingkk/core.h"
+#include "probe/socket_utils.h"
 
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
-#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <sstream>
 
 #ifdef _WIN32
-#define NOMINMAX
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #include <iphlpapi.h>
-typedef SOCKET SocketHandle;
-typedef int AddressLength;
-static const SocketHandle kInvalidSocket = INVALID_SOCKET;
 #else
-#include <arpa/inet.h>
-#include <fcntl.h>
 #include <ifaddrs.h>
-#include <netdb.h>
-#include <sys/select.h>
-#include <sys/socket.h>
-#include <unistd.h>
-typedef int SocketHandle;
-typedef socklen_t AddressLength;
-static const SocketHandle kInvalidSocket = -1;
 #endif
 
 #ifdef __APPLE__
@@ -37,64 +22,9 @@ static const SocketHandle kInvalidSocket = -1;
 namespace pingkk {
 namespace {
 
-class SocketRuntime {
-public:
-    SocketRuntime() : ready_(true) {
-#ifdef _WIN32
-        WSADATA data;
-        ready_ = WSAStartup(MAKEWORD(2, 2), &data) == 0;
-#endif
-    }
-
-    ~SocketRuntime() {
-#ifdef _WIN32
-        if (ready_) {
-            WSACleanup();
-        }
-#endif
-    }
-
-    bool ready() const { return ready_; }
-
-private:
-    bool ready_;
-};
-
-void closeSocket(SocketHandle socket) {
-#ifdef _WIN32
-    closesocket(socket);
-#else
-    close(socket);
-#endif
-}
-
-bool setNonBlocking(SocketHandle socket, bool enabled) {
-#ifdef _WIN32
-    u_long mode = enabled ? 1 : 0;
-    return ioctlsocket(socket, FIONBIO, &mode) == 0;
-#else
-    const int flags = fcntl(socket, F_GETFL, 0);
-    return flags >= 0 &&
-           fcntl(socket, F_SETFL,
-                 enabled ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK)) == 0;
-#endif
-}
-
-int socketError() {
-#ifdef _WIN32
-    return WSAGetLastError();
-#else
-    return errno;
-#endif
-}
-
-bool connectInProgress(int error) {
-#ifdef _WIN32
-    return error == WSAEWOULDBLOCK || error == WSAEINPROGRESS;
-#else
-    return error == EINPROGRESS || error == EWOULDBLOCK;
-#endif
-}
+using detail::SocketRuntime;
+using detail::closeSocket;
+using detail::makeNumericAddress;
 
 std::string dnsErrorText(int error) {
     if (error == EAI_AGAIN) {
@@ -117,46 +47,6 @@ std::string dnsErrorText(int error) {
     }
 #endif
     return pingkk::text("域名解析失败，请检查地址和网络设置");
-}
-
-std::string errorText(int error) {
-#ifdef _WIN32
-    std::ostringstream stream;
-    stream << pingkk::text("系统错误 ") << error;
-    return stream.str();
-#else
-    return std::strerror(error);
-#endif
-}
-
-bool makeAddress(const ResolvedTarget& target,
-                 unsigned short port,
-                 sockaddr_storage& storage,
-                 AddressLength& length) {
-    std::memset(&storage, 0, sizeof(storage));
-    std::ostringstream service;
-    service << port;
-    addrinfo hints;
-    std::memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
-    addrinfo* result = NULL;
-    if (getaddrinfo(target.ip.c_str(), service.str().c_str(), &hints, &result) != 0 ||
-        result == NULL || result->ai_addrlen > sizeof(storage)) {
-        if (result != NULL) freeaddrinfo(result);
-        return false;
-    }
-    std::memcpy(&storage, result->ai_addr, result->ai_addrlen);
-    length = static_cast<AddressLength>(result->ai_addrlen);
-    freeaddrinfo(result);
-    return true;
-}
-
-long elapsedMilliseconds(const std::chrono::steady_clock::time_point& start) {
-    return static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                 std::chrono::steady_clock::now() - start)
-                                 .count());
 }
 
 void appendUnique(std::vector<std::string>& values, const std::string& value) {
@@ -305,7 +195,7 @@ std::string localAddressFor(const ResolvedTarget& target) {
     SocketRuntime runtime;
     sockaddr_storage remote;
     AddressLength remoteLength = 0;
-    if (!runtime.ready() || !makeAddress(target, 53, remote, remoteLength)) {
+    if (!runtime.ready() || !makeNumericAddress(target, 53, SOCK_DGRAM, remote, remoteLength)) {
         return pingkk::text("未知");
     }
 
@@ -502,141 +392,6 @@ std::vector<std::string> currentDnsServers(IpVersion version) {
         if (ipv6 == (version == IpVersion::V6)) servers.push_back(all[index]);
     }
     return servers;
-}
-
-ProbeResult probeTcp(const ResolvedTarget& target,
-                     unsigned short port,
-                     int timeoutMilliseconds) {
-    const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-    SocketRuntime runtime;
-    ProbeResult result = {Protocol::Tcp, false, true, 0, std::string()};
-    sockaddr_storage address;
-    AddressLength addressLength = 0;
-    if (!runtime.ready() || !makeAddress(target, port, address, addressLength)) {
-        result.message = pingkk::text("无法创建目标地址");
-        return result;
-    }
-
-    const int family = target.ip.find(':') == std::string::npos ? AF_INET : AF_INET6;
-    SocketHandle socket = ::socket(family, SOCK_STREAM, IPPROTO_TCP);
-    if (socket == kInvalidSocket || !setNonBlocking(socket, true)) {
-        result.message = pingkk::text("无法创建 TCP 连接");
-        if (socket != kInvalidSocket) closeSocket(socket);
-        return result;
-    }
-
-    int status = ::connect(socket, reinterpret_cast<sockaddr*>(&address), addressLength);
-    if (status != 0 && !connectInProgress(socketError())) {
-        result.message = errorText(socketError());
-        closeSocket(socket);
-        result.elapsedMilliseconds = elapsedMilliseconds(start);
-        return result;
-    }
-
-    if (status != 0) {
-        fd_set writeSet;
-        FD_ZERO(&writeSet);
-        FD_SET(socket, &writeSet);
-        timeval timeout;
-        timeout.tv_sec = timeoutMilliseconds / 1000;
-        timeout.tv_usec = (timeoutMilliseconds % 1000) * 1000;
-        status = select(static_cast<int>(socket) + 1, NULL, &writeSet, NULL, &timeout);
-        if (status > 0) {
-            int pendingError = 0;
-            AddressLength length = sizeof(pendingError);
-            const int optionStatus = getsockopt(socket, SOL_SOCKET, SO_ERROR,
-#ifdef _WIN32
-                       reinterpret_cast<char*>(&pendingError),
-#else
-                       &pendingError,
-#endif
-                       &length);
-            if (optionStatus != 0) {
-                result.message = errorText(socketError());
-            } else {
-                result.reachable = pendingError == 0;
-                result.message = result.reachable ? pingkk::text("连接成功") : errorText(pendingError);
-            }
-        } else {
-            result.message = status == 0 ? pingkk::text("连接超时") : errorText(socketError());
-        }
-    } else {
-        result.reachable = true;
-        result.message = pingkk::text("连接成功");
-    }
-
-    closeSocket(socket);
-    result.elapsedMilliseconds = elapsedMilliseconds(start);
-    return result;
-}
-
-ProbeResult probeUdp(const ResolvedTarget& target,
-                     unsigned short port,
-                     int timeoutMilliseconds) {
-    const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-    SocketRuntime runtime;
-    ProbeResult result = {Protocol::Udp, false, false, 0, std::string()};
-    sockaddr_storage address;
-    AddressLength addressLength = 0;
-    if (!runtime.ready() || !makeAddress(target, port, address, addressLength)) {
-        result.message = pingkk::text("无法创建目标地址");
-        return result;
-    }
-
-    const int family = target.ip.find(':') == std::string::npos ? AF_INET : AF_INET6;
-    SocketHandle socket = ::socket(family, SOCK_DGRAM, IPPROTO_UDP);
-    if (socket == kInvalidSocket) {
-        result.message = pingkk::text("无法创建 UDP 探测");
-        return result;
-    }
-
-    if (::connect(socket, reinterpret_cast<sockaddr*>(&address), addressLength) != 0) {
-        result.message = errorText(socketError());
-        closeSocket(socket);
-        return result;
-    }
-
-    const char payload[] = "pingkk";
-    const int sent = send(socket, payload, static_cast<int>(sizeof(payload) - 1), 0);
-    if (sent < 0) {
-        result.message = errorText(socketError());
-        result.definitive = true;
-        closeSocket(socket);
-        return result;
-    }
-
-    fd_set readSet;
-    FD_ZERO(&readSet);
-    FD_SET(socket, &readSet);
-    timeval timeout;
-    timeout.tv_sec = timeoutMilliseconds / 1000;
-    timeout.tv_usec = (timeoutMilliseconds % 1000) * 1000;
-    const int status = select(static_cast<int>(socket) + 1, &readSet, NULL, NULL, &timeout);
-    if (status > 0) {
-        char buffer[512];
-        const int received = recv(socket, buffer, sizeof(buffer), 0);
-        if (received >= 0) {
-            result.reachable = true;
-            result.definitive = true;
-            result.message = pingkk::text("收到 UDP 响应");
-        } else {
-            result.definitive = true;
-            result.message = errorText(socketError());
-        }
-    } else if (status == 0) {
-        result.message = pingkk::text("探测已发送，未收到响应");
-    } else {
-        result.definitive = true;
-        result.message = errorText(socketError());
-    }
-
-    closeSocket(socket);
-    result.elapsedMilliseconds = elapsedMilliseconds(start);
-    return result;
-}
-
-std::string protocolName(Protocol protocol) {
-    return protocol == Protocol::Tcp ? "TCP" : "UDP";
 }
 
 }  // namespace pingkk

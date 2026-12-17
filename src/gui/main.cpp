@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "support/dialogs.h"
 #include "pingkk/version.h"
 
 #include <QApplication>
@@ -9,8 +10,11 @@
 #include <QTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QMessageBox>
 #include <QStandardPaths>
+#ifdef Q_OS_MACOS
+#include <mach-o/dyld.h>
+#include <vector>
+#endif
 
 int main(int argc, char* argv[]) {
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
@@ -23,6 +27,20 @@ int main(int argc, char* argv[]) {
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 #endif
+#endif
+#ifdef Q_OS_MACOS
+    uint32_t exeSize = 0;
+    _NSGetExecutablePath(nullptr, &exeSize);
+    if (exeSize > 0) {
+        std::vector<char> exeBuf(exeSize + 1, '\0');
+        if (_NSGetExecutablePath(exeBuf.data(), &exeSize) == 0) {
+            const QDir exeDir(QFileInfo(QString::fromUtf8(exeBuf.data())).canonicalPath());
+            const QString bundledPlugins = QDir::cleanPath(exeDir.filePath("../PlugIns"));
+            if (QDir(bundledPlugins).exists()) {
+                QCoreApplication::setLibraryPaths(QStringList() << bundledPlugins);
+            }
+        }
+    }
 #endif
     QApplication application(argc, argv);
     application.setApplicationName("pingkk");
@@ -55,11 +73,11 @@ int main(int argc, char* argv[]) {
                     const bool english = lines.value(2) == "en";
                     const QString title = english ? "Application update" : QString::fromUtf8("应用更新");
                     if (succeeded) {
-                        QMessageBox::information(&window, title,
+                        pingkk::gui::showTextMessage(&window, title,
                             english ? QString("Updated to version %1.").arg(PINGKK_VERSION)
                                     : QString::fromUtf8("已更新到版本 %1。").arg(PINGKK_VERSION));
                     } else {
-                        QMessageBox::warning(&window, title,
+                        pingkk::gui::showTextMessage(&window, title,
                             (english ? "The update could not be completed.\n" : QString::fromUtf8("更新未完成。\n"))
                             + lines.value(1) + "\n" + (english ? "Log: " : QString::fromUtf8("日志：")) + log);
                     }

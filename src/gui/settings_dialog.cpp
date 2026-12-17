@@ -1,10 +1,12 @@
 #include "settings_dialog.h"
+#include "panels/segmented_control.h"
+#include "timeout_spin_box.h"
 #include "update_installer.h"
 #include "pingkk/version.h"
 
 #include <QCheckBox>
 #include <QDesktopServices>
-#include <QFormLayout>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -13,210 +15,366 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QVariant>
-#include <memory>
 
 namespace {
+
 QString compactReleaseNotes(const QString& notes) {
     const QString trimmed = notes.trimmed();
     if (trimmed.size() <= 240) return trimmed;
     return trimmed.left(240).trimmed() + QStringLiteral("...");
 }
+
+QFrame* makeSectionRule(QWidget* parent) {
+    QFrame* rule = new QFrame(parent);
+    rule->setObjectName("hairlineRule");
+    rule->setFrameShape(QFrame::NoFrame);
+    rule->setFixedHeight(1);
+    return rule;
+}
+
+QHBoxLayout* makePreferenceRow(QLabel*& titleOut, QWidget* control, QWidget* parent) {
+    QHBoxLayout* row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(16);
+    titleOut = new QLabel(parent);
+    titleOut->setObjectName("settingsRowTitle");
+    row->addWidget(titleOut, 1);
+    row->addWidget(control);
+    return row;
+}
+
 }  // namespace
 
-SettingsDialog::SettingsDialog(bool english,
-                               const std::function<void()>& install,
+SettingsDialog::SettingsDialog(const SettingsState& state,
+                               const SettingsCallbacks& callbacks,
                                QWidget* parent,
                                const UpdateCheckResult& initialUpdate)
-    : QDialog(parent) {
-    setWindowTitle(english ? "Settings" : QString::fromUtf8("设置"));
+    : QDialog(parent),
+      english_(state.english),
+      callbacks_(callbacks),
+      currentUpdate_(initialUpdate) {
 #ifndef Q_OS_ANDROID
-    setMinimumWidth(400);
+    setMinimumWidth(452);
 #endif
+    setStyleSheet(pingkk::gui::mainWindowStyle(state.theme));
+
     QVBoxLayout* root = new QVBoxLayout(this);
-    root->setContentsMargins(24, 20, 24, 20);
-    root->setSpacing(14);
-    // Hidden rows should not leave empty space, so the dialog follows its content height.
+    root->setContentsMargins(28, 24, 28, 22);
+    root->setSpacing(0);
     root->setSizeConstraint(QLayout::SetFixedSize);
 
-    QFormLayout* form = new QFormLayout;
-    form->setContentsMargins(0, 0, 0, 0);
-    form->setHorizontalSpacing(16);
-    form->setVerticalSpacing(12);
-    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    auto fieldLabel = [](const QString& text) {
-        QLabel* label = new QLabel(text);
-        label->setObjectName("fieldLabel");
-        return label;
-    };
-    form->addRow(fieldLabel(english ? "Version" : QString::fromUtf8("当前版本")),
-                 new QLabel(QString("v%1").arg(PINGKK_VERSION)));
+    // Header
+    QHBoxLayout* header = new QHBoxLayout;
+    header->setContentsMargins(0, 0, 0, 0);
+    titleLabel_ = new QLabel(this);
+    titleLabel_->setObjectName("dialogTitle");
+    versionLabel_ = new QLabel(QString("v%1").arg(PINGKK_VERSION), this);
+    versionLabel_->setObjectName("mutedLabel");
+    versionLabel_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    header->addWidget(titleLabel_);
+    header->addStretch(1);
+    header->addWidget(versionLabel_);
+    root->addLayout(header);
+    root->addSpacing(16);
+    root->addWidget(makeSectionRule(this));
+    root->addSpacing(16);
 
-    QCheckBox* autoCheck = new QCheckBox(
-        english ? "Check automatically on startup"
-                : QString::fromUtf8("启动时自动检查更新"));
-    autoCheck->setAccessibleName(english ? "Automatic update check"
-                                         : QString::fromUtf8("自动检查更新"));
-    autoCheck->setChecked(UpdateCheck::isAutoCheckEnabled());
-    connect(autoCheck, &QCheckBox::toggled, this, [](bool checked) {
+    // Section 1: Preferences
+    prefHeading_ = new QLabel(this);
+    prefHeading_->setObjectName("settingsHeading");
+    root->addWidget(prefHeading_);
+    root->addSpacing(12);
+
+    const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+
+    ipSeg_ = new pingkk::gui::SegmentedControl(QStringList() << "IPv4" << "IPv6", this);
+    ipSeg_->setCurrentIndex(state.ipv6 ? 1 : 0);
+    ipSeg_->setEnabled(!state.testRunning);
+
+    timeoutSpin_ = new TimeoutSpinBox(this);
+    timeoutSpin_->setRange(100, 60000);
+    timeoutSpin_->setSingleStep(100);
+    timeoutSpin_->setSuffix(" ms");
+    timeoutSpin_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    timeoutSpin_->setValue(state.timeoutMs);
+    timeoutSpin_->setFont(mono);
+    timeoutSpin_->setFixedWidth(116);
+    timeoutSpin_->setEnabled(!state.testRunning);
+
+    httpTimeoutSpin_ = new TimeoutSpinBox(this);
+    httpTimeoutSpin_->setRange(100, 60000);
+    httpTimeoutSpin_->setSingleStep(500);
+    httpTimeoutSpin_->setSuffix(" ms");
+    httpTimeoutSpin_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    httpTimeoutSpin_->setValue(state.httpTimeoutMs);
+    httpTimeoutSpin_->setFont(mono);
+    httpTimeoutSpin_->setFixedWidth(116);
+    httpTimeoutSpin_->setEnabled(!state.testRunning);
+
+    outputSeg_ = new pingkk::gui::SegmentedControl(
+        QStringList() << QString::fromUtf8("简洁") << QString::fromUtf8("详细"), this);
+    outputSeg_->setCurrentIndex(state.advancedOutput ? 1 : 0);
+    outputSeg_->setEnabled(!state.testRunning);
+
+    langSeg_ = new pingkk::gui::SegmentedControl(
+        QStringList() << QString::fromUtf8("中文") << "English", this);
+    langSeg_->setCurrentIndex(state.english ? 1 : 0);
+    langSeg_->setEnabled(!state.testRunning);
+
+    themeSeg_ = new pingkk::gui::SegmentedControl(
+        QStringList() << QString::fromUtf8("浅色") << QString::fromUtf8("深色"), this);
+    themeSeg_->setCurrentIndex(state.theme == pingkk::gui::AppTheme::Dark ? 1 : 0);
+
+    QVBoxLayout* prefs = new QVBoxLayout;
+    prefs->setContentsMargins(0, 0, 0, 0);
+    prefs->setSpacing(12);
+    prefs->addLayout(makePreferenceRow(ipRowTitle_, ipSeg_, this));
+    prefs->addLayout(makePreferenceRow(timeoutRowTitle_, timeoutSpin_, this));
+    prefs->addLayout(makePreferenceRow(httpTimeoutRowTitle_, httpTimeoutSpin_, this));
+    prefs->addLayout(makePreferenceRow(outputRowTitle_, outputSeg_, this));
+    prefs->addLayout(makePreferenceRow(langRowTitle_, langSeg_, this));
+    prefs->addLayout(makePreferenceRow(themeRowTitle_, themeSeg_, this));
+    root->addLayout(prefs);
+
+    root->addSpacing(18);
+    root->addWidget(makeSectionRule(this));
+    root->addSpacing(16);
+
+    // Section 2: Software Update
+    updateHeading_ = new QLabel(this);
+    updateHeading_->setObjectName("settingsHeading");
+    root->addWidget(updateHeading_);
+    root->addSpacing(10);
+
+    QHBoxLayout* updateRow = new QHBoxLayout;
+    updateRow->setContentsMargins(0, 0, 0, 0);
+    updateRow->setSpacing(12);
+    autoCheckBox_ = new pingkk::gui::MinimalCheckBox(this);
+    autoCheckBox_->setChecked(UpdateCheck::isAutoCheckEnabled());
+    checkButton_ = new QPushButton(this);
+    checkButton_->setCursor(Qt::PointingHandCursor);
+    downloadButton_ = new QPushButton(this);
+    downloadButton_->setObjectName("primaryButton");
+    downloadButton_->setCursor(Qt::PointingHandCursor);
+    downloadButton_->hide();
+    updateRow->addWidget(autoCheckBox_, 1);
+    updateRow->addWidget(checkButton_);
+    updateRow->addWidget(downloadButton_);
+    root->addLayout(updateRow);
+
+    statusLabel_ = new QLabel(this);
+    statusLabel_->setObjectName("mutedLabel");
+    statusLabel_->setWordWrap(true);
+    statusLabel_->hide();
+    root->addSpacing(8);
+    root->addWidget(statusLabel_);
+
+    notesLabel_ = new QLabel(this);
+    notesLabel_->setObjectName("mutedLabel");
+    notesLabel_->setTextFormat(Qt::PlainText);
+    notesLabel_->setWordWrap(true);
+    notesLabel_->hide();
+    root->addWidget(notesLabel_);
+
+    progressBar_ = new QProgressBar(this);
+    progressBar_->setTextVisible(false);
+    progressBar_->hide();
+    root->addWidget(progressBar_);
+
+    root->addSpacing(18);
+    root->addWidget(makeSectionRule(this));
+    root->addSpacing(16);
+
+    // Footer actions
+    QHBoxLayout* footer = new QHBoxLayout;
+    footer->setContentsMargins(0, 0, 0, 0);
+    footer->setSpacing(8);
+    installCliButton_ = new QPushButton(this);
+    installCliButton_->setCursor(Qt::PointingHandCursor);
+    projectButton_ = new QPushButton(this);
+    projectButton_->setCursor(Qt::PointingHandCursor);
+    doneButton_ = new QPushButton(this);
+    doneButton_->setObjectName("primaryButton");
+    doneButton_->setCursor(Qt::PointingHandCursor);
+    doneButton_->setMinimumWidth(72);
+    doneButton_->setDefault(true);
+
+    footer->addWidget(installCliButton_);
+#ifdef Q_OS_ANDROID
+    installCliButton_->hide();
+#endif
+    footer->addWidget(projectButton_);
+    footer->addStretch(1);
+    footer->addWidget(doneButton_);
+    root->addLayout(footer);
+
+    // Wiring live preference changes
+    connect(ipSeg_, &pingkk::gui::SegmentedControl::currentIndexChanged, this, [this](int idx) {
+        if (callbacks_.onIpv6Changed) callbacks_.onIpv6Changed(idx == 1);
+    });
+    connect(timeoutSpin_, static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),
+            this, [this](int val) {
+        if (callbacks_.onTimeoutChanged) callbacks_.onTimeoutChanged(val, false);
+    });
+    connect(httpTimeoutSpin_, static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),
+            this, [this](int val) {
+        if (callbacks_.onTimeoutChanged) callbacks_.onTimeoutChanged(val, true);
+    });
+    connect(outputSeg_, &pingkk::gui::SegmentedControl::currentIndexChanged, this, [this](int idx) {
+        if (callbacks_.onAdvancedChanged) callbacks_.onAdvancedChanged(idx == 1);
+    });
+    connect(langSeg_, &pingkk::gui::SegmentedControl::currentIndexChanged, this, [this](int idx) {
+        english_ = (idx == 1);
+        applyTexts();
+        if (callbacks_.onLanguageChanged) callbacks_.onLanguageChanged(english_);
+    });
+    connect(themeSeg_, &pingkk::gui::SegmentedControl::currentIndexChanged, this, [this](int idx) {
+        const pingkk::gui::AppTheme theme =
+            (idx == 1) ? pingkk::gui::AppTheme::Dark : pingkk::gui::AppTheme::Light;
+        pingkk::gui::saveTheme(theme);
+        setStyleSheet(pingkk::gui::mainWindowStyle(theme));
+        if (callbacks_.onThemeChanged) callbacks_.onThemeChanged(theme);
+    });
+    connect(autoCheckBox_, &QCheckBox::toggled, this, [](bool checked) {
         UpdateCheck::setAutoCheckEnabled(checked);
     });
-    form->addRow(fieldLabel(english ? "Auto update" : QString::fromUtf8("自动更新")), autoCheck);
-    root->addLayout(form);
-
-    QPushButton* check = new QPushButton(english ? "Check for updates" : QString::fromUtf8("检查更新"));
-    check->setObjectName("primaryButton");
-    QPushButton* download = new QPushButton(english ? "Download update" : QString::fromUtf8("下载更新"));
-    download->setObjectName("primaryButton");
-    download->hide();
-    QLabel* status = new QLabel;
-    status->setObjectName("mutedLabel");
-    status->setWordWrap(true);
-    status->setAccessibleName(english ? "Update status" : QString::fromUtf8("更新状态"));
-    status->hide();
-    QHBoxLayout* actions = new QHBoxLayout;
-    actions->setSpacing(12);
-    actions->addWidget(check);
-    actions->addWidget(download);
-    actions->addWidget(status, 1);
-    root->addLayout(actions);
-
-    QLabel* notesLabel = new QLabel;
-    notesLabel->setObjectName("mutedLabel");
-    notesLabel->setTextFormat(Qt::PlainText);
-    notesLabel->setWordWrap(true);
-    notesLabel->hide();
-    root->addWidget(notesLabel);
-
-    QProgressBar* progress = new QProgressBar;
-    progress->setTextVisible(false);
-    progress->setAccessibleName(english ? "Update progress" : QString::fromUtf8("更新进度"));
-    progress->hide();
-    root->addWidget(progress);
-
-    QFrame* separator = new QFrame;
-    separator->setObjectName("separator");
-    separator->setFrameShape(QFrame::NoFrame);
-    root->addWidget(separator);
-
-    QPushButton* installButton = new QPushButton(english ? "Install CLI" : QString::fromUtf8("安装命令行工具"));
-    QPushButton* project = new QPushButton(english ? "Project website" : QString::fromUtf8("项目地址"));
-    QHBoxLayout* links = new QHBoxLayout;
-    links->setSpacing(8);
-    links->addWidget(installButton);
-#ifdef Q_OS_ANDROID
-    installButton->hide();
-#endif
-    links->addWidget(project);
-    links->addStretch(1);
-    root->addLayout(links);
-    connect(installButton, &QPushButton::clicked, this, [install]() { install(); });
-    connect(project, &QPushButton::clicked, this, []() {
+    connect(installCliButton_, &QPushButton::clicked, this, [this]() {
+        if (callbacks_.onInstallCli) callbacks_.onInstallCli();
+    });
+    connect(projectButton_, &QPushButton::clicked, this, []() {
         QDesktopServices::openUrl(QUrl(PINGKK_PROJECT_URL));
     });
+    connect(doneButton_, &QPushButton::clicked, this, &QDialog::accept);
 
+    // Updater wiring
     UpdateCheck* updater = new UpdateCheck(this);
-    UpdateInstaller* installer = new UpdateInstaller(english, this);
-    std::shared_ptr<UpdateCheckResult> currentUpdate(new UpdateCheckResult(initialUpdate));
+    UpdateInstaller* installer = new UpdateInstaller(english_, this);
 
-    connect(installer, &UpdateInstaller::statusChanged, status, &QLabel::setText);
-    connect(installer, &UpdateInstaller::progress, this, [=](qint64 received, qint64 total) {
+    connect(installer, &UpdateInstaller::statusChanged, statusLabel_, &QLabel::setText);
+    connect(installer, &UpdateInstaller::progress, this, [this](qint64 received, qint64 total) {
         if (total > 0) {
-            progress->setRange(0, 1000);
-            progress->setValue(static_cast<int>(received * 1000 / total));
+            progressBar_->setRange(0, 1000);
+            progressBar_->setValue(static_cast<int>(received * 1000 / total));
         }
     });
-    connect(installer, &UpdateInstaller::ready, this, [=]() {
-        progress->hide();
-        download->setProperty("prepared", true);
-        download->setText(english ? "Restart and update" : QString::fromUtf8("重启并更新"));
-        download->setEnabled(true);
-        status->setText(english ? "The update is ready to install."
-                                : QString::fromUtf8("更新已准备好，可以重启安装。"));
+    connect(installer, &UpdateInstaller::ready, this, [this]() {
+        progressBar_->hide();
+        downloadButton_->setProperty("prepared", true);
+        downloadButton_->setText(english_ ? "Restart & update" : QString::fromUtf8("重启并更新"));
+        downloadButton_->setEnabled(true);
+        statusLabel_->setText(english_ ? "The update is ready to install."
+                                       : QString::fromUtf8("更新已准备好，可以重启安装。"));
     });
-    connect(installer, &UpdateInstaller::failed, this, [=](const QString& reason) {
-        progress->hide();
-        download->setProperty("prepared", false);
-        download->setText(english ? "Retry update" : QString::fromUtf8("重试更新"));
-        download->setEnabled(true);
-        status->setText(reason);
+    connect(installer, &UpdateInstaller::failed, this, [this](const QString& reason) {
+        progressBar_->hide();
+        downloadButton_->setProperty("prepared", false);
+        downloadButton_->setText(english_ ? "Retry update" : QString::fromUtf8("重试更新"));
+        downloadButton_->setEnabled(true);
+        statusLabel_->setText(reason);
     });
-
-    auto applyResult = [=](const UpdateCheckResult& result) {
-        *currentUpdate = result;
-        status->show();
-        notesLabel->hide();
-        if (!result.ok) {
-            status->setText(english ? "Unable to check for updates. Please try again later."
-                                    : QString::fromUtf8("检查更新失败，请稍后重试。"));
-            download->hide();
-            check->show();
-            return;
-        }
-        if (result.hasUpdate) {
-            QString summary = result.forceUpdate
-                ? (english ? QString("Version %1 is available (required update).").arg(result.latestVersion)
-                           : QString::fromUtf8("发现新版本 %1（重要更新）。").arg(result.latestVersion))
-                : (english ? QString("Version %1 is available.").arg(result.latestVersion)
-                           : QString::fromUtf8("发现新版本 %1。").arg(result.latestVersion));
-            if (!result.downloadUrl.isValid()) {
-                summary += english ? " No package is available for this platform yet."
-                                   : QString::fromUtf8(" 暂未提供当前平台的安装包。");
-            }
-            status->setText(summary);
-            const QString notes = compactReleaseNotes(result.releaseNotes);
-            if (!notes.isEmpty()) {
-                notesLabel->setText(notes);
-                notesLabel->show();
-            }
-            if (result.downloadUrl.isValid()) {
-                download->setProperty("prepared", false);
-                download->setText(english ? "Download update" : QString::fromUtf8("下载更新"));
-                download->setEnabled(true);
-                download->show();
-                check->hide();
-            } else {
-                download->hide();
-                check->show();
-            }
-            return;
-        }
-        status->setText(english ? "You are up to date." : QString::fromUtf8("当前已是最新版本。"));
-        download->hide();
-        check->show();
-    };
-
-    connect(download, &QPushButton::clicked, this, [=]() {
-        if (!currentUpdate->downloadUrl.isValid()) return;
+    connect(downloadButton_, &QPushButton::clicked, this, [this, installer]() {
+        if (!currentUpdate_.downloadUrl.isValid()) return;
 #ifdef Q_OS_ANDROID
-        QDesktopServices::openUrl(currentUpdate->downloadUrl);
+        QDesktopServices::openUrl(currentUpdate_.downloadUrl);
 #else
-        if (download->property("prepared").toBool()) {
-            download->setEnabled(false);
+        if (downloadButton_->property("prepared").toBool()) {
+            downloadButton_->setEnabled(false);
             installer->restart();
-        } else if (installer->canSelfUpdate(*currentUpdate)) {
-            download->setEnabled(false);
-            progress->setRange(0, 0);
-            progress->show();
-            installer->start(*currentUpdate);
+        } else if (installer->canSelfUpdate(currentUpdate_)) {
+            downloadButton_->setEnabled(false);
+            progressBar_->setRange(0, 0);
+            progressBar_->show();
+            installer->start(currentUpdate_);
         } else {
-            QDesktopServices::openUrl(currentUpdate->downloadUrl);
+            QDesktopServices::openUrl(currentUpdate_.downloadUrl);
         }
 #endif
     });
-
-    connect(check, &QPushButton::clicked, this, [=]() {
-        check->setEnabled(false);
-        status->setText(english ? "Checking..." : QString::fromUtf8("正在检查更新……"));
-        status->show();
-        notesLabel->hide();
-        updater->start([=](const UpdateCheckResult& result) {
-            check->setEnabled(true);
-            applyResult(result);
+    connect(checkButton_, &QPushButton::clicked, this, [this, updater]() {
+        checkButton_->setEnabled(false);
+        statusLabel_->setText(english_ ? "Checking for updates..." : QString::fromUtf8("正在检查更新……"));
+        statusLabel_->show();
+        notesLabel_->hide();
+        updater->start([this](const UpdateCheckResult& result) {
+            checkButton_->setEnabled(true);
+            applyUpdateResult(result);
         });
     });
 
+    applyTexts();
     if (initialUpdate.ok && initialUpdate.hasUpdate) {
-        applyResult(initialUpdate);
+        applyUpdateResult(initialUpdate);
     }
+}
+
+void SettingsDialog::applyTexts() {
+    setWindowTitle(english_ ? "Preferences" : QString::fromUtf8("偏好设置"));
+    titleLabel_->setText(english_ ? "Preferences" : QString::fromUtf8("偏好设置"));
+    prefHeading_->setText(english_ ? "GENERAL" : QString::fromUtf8("常规与探测"));
+    ipRowTitle_->setText(english_ ? "IP protocol" : QString::fromUtf8("IP 协议"));
+    timeoutRowTitle_->setText(english_ ? "Probe timeout" : QString::fromUtf8("单次超时"));
+    httpTimeoutRowTitle_->setText(english_ ? "HTTP timeout" : QString::fromUtf8("HTTP 超时"));
+    outputRowTitle_->setText(english_ ? "Output detail" : QString::fromUtf8("日志输出"));
+    langRowTitle_->setText(english_ ? "Language" : QString::fromUtf8("界面语言"));
+    themeRowTitle_->setText(english_ ? "Appearance" : QString::fromUtf8("外观主题"));
+    outputSeg_->setLabels(english_
+                              ? (QStringList() << "Compact" << "Detailed")
+                              : (QStringList() << QString::fromUtf8("简洁") << QString::fromUtf8("详细")));
+    themeSeg_->setLabels(english_
+                             ? (QStringList() << "Light" << "Dark")
+                             : (QStringList() << QString::fromUtf8("浅色") << QString::fromUtf8("深色")));
+    updateHeading_->setText(english_ ? "UPDATES" : QString::fromUtf8("软件更新"));
+    autoCheckBox_->setText(english_ ? "Check automatically on startup"
+                                    : QString::fromUtf8("启动时自动检查更新"));
+    checkButton_->setText(english_ ? "Check now" : QString::fromUtf8("检查更新"));
+    if (!downloadButton_->property("prepared").toBool()) {
+        downloadButton_->setText(english_ ? "Download" : QString::fromUtf8("下载更新"));
+    }
+    installCliButton_->setText(english_ ? "Install CLI" : QString::fromUtf8("安装命令行工具"));
+    projectButton_->setText(english_ ? "Homepage" : QString::fromUtf8("项目地址"));
+    doneButton_->setText(english_ ? "Done" : QString::fromUtf8("完成"));
+}
+
+void SettingsDialog::applyUpdateResult(const UpdateCheckResult& result) {
+    currentUpdate_ = result;
+    statusLabel_->show();
+    notesLabel_->hide();
+    if (!result.ok) {
+        statusLabel_->setText(english_ ? "Unable to check for updates. Please try again later."
+                                       : QString::fromUtf8("检查更新失败，请稍后重试。"));
+        downloadButton_->hide();
+        checkButton_->show();
+        return;
+    }
+    if (result.hasUpdate) {
+        QString summary = result.forceUpdate
+            ? (english_ ? QString("Version v%1 is available (required).").arg(result.latestVersion)
+                        : QString::fromUtf8("发现新版本 v%1（重要更新）。").arg(result.latestVersion))
+            : (english_ ? QString("Version v%1 is available.").arg(result.latestVersion)
+                        : QString::fromUtf8("发现新版本 v%1。").arg(result.latestVersion));
+        if (!result.downloadUrl.isValid()) {
+            summary += english_ ? " No package for this platform yet."
+                                : QString::fromUtf8(" 暂未提供当前平台安装包。");
+        }
+        statusLabel_->setText(summary);
+        const QString notes = compactReleaseNotes(result.releaseNotes);
+        if (!notes.isEmpty()) {
+            notesLabel_->setText(notes);
+            notesLabel_->show();
+        }
+        if (result.downloadUrl.isValid()) {
+            downloadButton_->setProperty("prepared", false);
+            downloadButton_->setText(english_ ? "Download" : QString::fromUtf8("下载更新"));
+            downloadButton_->setEnabled(true);
+            downloadButton_->show();
+            checkButton_->hide();
+        } else {
+            downloadButton_->hide();
+            checkButton_->show();
+        }
+        return;
+    }
+    statusLabel_->setText(english_ ? "You are up to date." : QString::fromUtf8("当前已是最新版本。"));
+    downloadButton_->hide();
+    checkButton_->show();
 }

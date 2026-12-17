@@ -2,18 +2,24 @@
 #define PINGKK_MAIN_WINDOW_H
 
 #include "update_check.h"
+#include "window_style.h"
 
 #include <QMainWindow>
 #include <QString>
 
-class QComboBox;
-class QCheckBox;
 class QLabel;
-class QLineEdit;
 class QPlainTextEdit;
-class QProcess;
 class QPushButton;
-class QSpinBox;
+
+namespace pingkk {
+namespace gui {
+class LogHighlighter;
+class ModeTabBar;
+class ProbeVisualPanel;
+class TestControlBar;
+class TestRunner;
+}  // namespace gui
+}  // namespace pingkk
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -25,10 +31,8 @@ private slots:
     void startSingleTest();
     void startContinuousTest();
     void stopTest();
-    void readProcessOutput();
-    void processFinished(int exitCode);
-    void changeLanguage(int index);
-    void updateProtocolFields(int index);
+    void handleModeChanged(int index);
+    void toggleVisualPanel();
     void installCommandLineTool();
     void showSettings();
     void copyReportImage();
@@ -36,54 +40,38 @@ private slots:
 
 private:
     void buildInterface();
+    void applyTheme(pingkk::gui::AppTheme theme);
     void updateTexts();
-    void splitHttpTarget();
+    void updateAddressLabel();
+    void updateSettingsIcon();
+    void updateVisualToggleText();
     void startTest(bool continuous);
-    QString commandPath() const;
-    QString protocolArgument() const;
     void setRunning(bool running);
     void showInputError(const QString& message);
     void appendOutputLine(const QString& line);
-    void handleOutputLine(const QString& line);
     void scheduleAutoUpdateCheck();
     void handleAutoUpdateResult(const UpdateCheckResult& result);
 
     bool english_;
-    bool stopRequested_;
-    int reachableCount_;
-    int unreachableCount_;
-    int unknownCount_;
-    int httpTimeoutMilliseconds_;
-    int otherTimeoutMilliseconds_;
-    QLabel* currentIpTitle_;
+    bool ipv6_;
+    bool advancedOutput_;
+    pingkk::gui::AppTheme theme_;
+    QString rawLocalIp_;
+    QLabel* brandLabel_;
     QLabel* currentIpValue_;
-    QLabel* targetTitle_;
-    QLabel* portTitle_;
-    QLabel* protocolTitle_;
-    QLabel* timeoutTitle_;
     QLabel* outputTitle_;
-    QLineEdit* targetEdit_;
-    QLineEdit* proxyEdit_;
-    QWidget* httpProxyRow_;
-    QLineEdit* portEdit_;
-    QSpinBox* timeoutSpin_;
-    QComboBox* protocolCombo_;
-    QComboBox* httpSchemeCombo_;
-    QComboBox* languageCombo_;
-    QComboBox* ipVersionCombo_;
-    QCheckBox* advancedCheckBox_;
-    QCheckBox* useProxyCheckBox_;
-    QPushButton* singleButton_;
-    QPushButton* continuousButton_;
-    QPushButton* stopButton_;
+    pingkk::gui::ModeTabBar* modeTabBar_;
+    pingkk::gui::TestControlBar* controlBar_;
+    pingkk::gui::ProbeVisualPanel* visualPanel_;
+    pingkk::gui::TestRunner* runner_;
+    pingkk::gui::LogHighlighter* highlighter_;
     QPushButton* settingsButton_;
+    QPushButton* toggleVisualButton_;
     QPushButton* exportButton_;
     QPushButton* clearButton_;
     QPlainTextEdit* outputEdit_;
-    QProcess* process_;
     UpdateCheck* autoUpdateCheck_;
     UpdateCheckResult availableUpdate_;
-    QString pendingOutputLine_;
     bool lastOutputWasBlank_;
 };
 

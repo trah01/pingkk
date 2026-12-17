@@ -1,6 +1,7 @@
 #include "arguments.h"
 #include "update.h"
 #include "http.h"
+#include "output/gui_events.h"
 #include "pingkk/language.h"
 #include "pingkk/core.h"
 #include "pingkk/diagnostics.h"
@@ -100,7 +101,7 @@ void printHelp() {
         << pingkk::text("额外附加参数可以放在命令中的任意位置；--timeout 和 --lang 的值需紧跟对应选项。\n")
         << pingkk::text("一次只能测试一个地址；多个端口使用英文逗号分隔。\n")
         << pingkk::text("地址可以填写 IP、域名或完整网址，例如：https://example.com/path\n")
-        << pingkk::text("UDP 只有收到目标响应时才能确认连通；无响应不等于端口不通。\n");
+        << pingkk::text("UDP 对 53(DNS)、123(NTP)、3478(STUN)、443(QUIC) 等端口自动发送常规报文；无响应时显示开放或被过滤。\n");
 }
 
 std::string joinAddresses(const std::vector<std::string>& addresses) {
@@ -167,7 +168,7 @@ void printProbeStatistics(int attempts,
                           const std::vector<long>& successfulTimes) {
     std::cout << pingkk::text("[高级统计] 端口测试汇总\n")
               << pingkk::text("  总次数：") << attempts << pingkk::text("，连通：") << reachable
-              << pingkk::text("，不通：") << failed << pingkk::text("，状态未知：") << unknown << "\n";
+              << pingkk::text("，不通：") << failed << pingkk::text("，开放或被过滤：") << unknown << "\n";
     if (successfulTimes.empty()) return;
     const long minimum = *std::min_element(successfulTimes.begin(), successfulTimes.end());
     const long maximum = *std::max_element(successfulTimes.begin(), successfulTimes.end());
@@ -439,7 +440,8 @@ int runPingOrRoute(const std::string& input,
                    bool continuous,
                    int timeoutMilliseconds,
                    bool advanced,
-                   pingkk::IpVersion version) {
+                   pingkk::IpVersion version,
+                   bool guiEvents) {
     const std::string host = pingkk::extractHost(input);
     if (host.empty() && !continuous) {
         printLocalNetwork(version);
@@ -457,7 +459,9 @@ int runPingOrRoute(const std::string& input,
                 (continuous ? pingkk::text("持续 Ping") : "Ping"), timeoutMilliseconds, true);
         }
         if (!route) {
-            std::cout << pingkk::text("当前 IP：") << pingkk::localAddressFor(target) << "\n";
+            const std::string localIp = pingkk::localAddressFor(target);
+            std::cout << pingkk::text("当前 IP：") << localIp << "\n";
+            pingkk::cli::emitTargetEvent(guiEvents, target, localIp);
         }
         if (target.host != target.ip) {
             std::cout << pingkk::text("域名 ") << target.host << pingkk::text(" 解析为 IP ") << target.ip << "\n";
@@ -549,6 +553,7 @@ int runPingOrRoute(const std::string& input,
         if (targets.size() > 1) std::cout << "[" << (target.ip.find(':') == std::string::npos ? "IPv4" : "IPv6") << "] ";
             const pingkk::PingResult result = pingkk::ping(
                 target, timeoutMilliseconds, sequence);
+            pingkk::cli::emitPingEvent(guiEvents, sequence, target, result);
             if (result.reachable) {
                 stats.anyReply = true;
                 ++stats.received;
@@ -606,7 +611,9 @@ void printProbe(const pingkk::ResolvedTarget& target,
     if (result.reachable) {
         std::cout << pingkk::text("连通");
     } else if (!result.definitive) {
-        std::cout << pingkk::text("状态未知");
+        std::cout << pingkk::text("开放或被过滤");
+    } else if (result.outcome == pingkk::ProbeOutcome::UdpPortUnreachable) {
+        std::cout << pingkk::text("未开放");
     } else {
         std::cout << pingkk::text("不通");
     }
@@ -780,6 +787,7 @@ int main(int argc, char* argv[]) {
     bool dnsComparison = false;
     bool http = false;
     bool advanced = false;
+    bool guiEvents = false;
     std::string proxy;
     std::vector<std::string> positional;
     for (std::size_t index = 0; index < arguments.size(); ++index) {
@@ -812,6 +820,8 @@ int main(int argc, char* argv[]) {
             http = true;
         } else if (argument == "-a" || argument == "--advanced") {
             advanced = true;
+        } else if (argument == "--gui-events") {
+            guiEvents = true;
         } else if (!argument.empty() && argument[0] == '-') {
             std::cerr << pingkk::text("未知选项：") << argument << "\n";
             return 2;
@@ -871,10 +881,10 @@ int main(int argc, char* argv[]) {
             std::cerr << pingkk::text("路由追踪只需要目标地址。\n");
             return 2;
         }
-        return runPingOrRoute(positional[0], true, false, timeoutMilliseconds, advanced, version);
+        return runPingOrRoute(positional[0], true, false, timeoutMilliseconds, advanced, version, guiEvents);
     }
     if (positional.size() == 1) {
-        return runPingOrRoute(positional[0], false, continuous, timeoutMilliseconds, advanced, version);
+        return runPingOrRoute(positional[0], false, continuous, timeoutMilliseconds, advanced, version, guiEvents);
     }
 
     std::string address;
@@ -889,8 +899,10 @@ int main(int argc, char* argv[]) {
     bool complete = true;
     const std::vector<pingkk::ResolvedTarget> targets = resolveSelectedTargets(address, version, complete, continuous);
     if (targets.empty()) return g_running ? 2 : 130;
+    std::vector<std::string> localAddresses(targets.size());
     for (std::size_t index = 0; index < targets.size(); ++index) {
         const pingkk::ResolvedTarget& target = targets[index];
+        localAddresses[index] = pingkk::localAddressFor(target);
         if (advanced) {
             std::string mode = protocol == "tcp" ? pingkk::text("TCP 端口测试") :
                                protocol == "udp" ? pingkk::text("UDP 端口测试") :
@@ -898,13 +910,14 @@ int main(int argc, char* argv[]) {
             if (continuous) mode = pingkk::text("持续") + mode;
             printAdvancedTarget(target, mode, timeoutMilliseconds, false);
             std::cout << pingkk::text("  目标端口：");
-            for (std::size_t index = 0; index < ports.size(); ++index) {
-                if (index > 0) std::cout << ", ";
-                std::cout << ports[index];
+            for (std::size_t portIndex = 0; portIndex < ports.size(); ++portIndex) {
+                if (portIndex > 0) std::cout << ", ";
+                std::cout << ports[portIndex];
             }
             std::cout << "\n";
         }
-        std::cout << pingkk::text("当前 IP：") << pingkk::localAddressFor(target) << "\n";
+        std::cout << pingkk::text("当前 IP：") << localAddresses[index] << "\n";
+        pingkk::cli::emitTargetEvent(guiEvents, target, localAddresses[index]);
         if (target.host != target.ip) {
             std::cout << pingkk::text("域名 ") << target.host << pingkk::text(" 解析为 IP ") << target.ip << "\n";
         }
@@ -937,15 +950,28 @@ int main(int argc, char* argv[]) {
                  portIndex < ports.size() && g_running;
                  ++portIndex) {
                 if (protocol == "tcp" || protocol == "all") {
+                    pingkk::cli::emitProbeStartEvent(
+                        guiEvents, pingkk::Protocol::Tcp, target,
+                        ports[portIndex], localAddresses[targetIndex],
+                        pingkk::UdpProbeKind::Generic);
                     const pingkk::ProbeResult result = pingkk::probeTcp(
                         target, ports[portIndex], timeoutMilliseconds);
+                    pingkk::cli::emitProbeEvent(
+                        guiEvents, target, ports[portIndex], localAddresses[targetIndex], result);
                     printProbe(target, ports[portIndex], result);
                     recordProbe(result);
                     if (!result.reachable) allReachable = false;
                 }
                 if ((protocol == "udp" || protocol == "all") && g_running) {
+                    const pingkk::UdpProbeKind udpKind =
+                        pingkk::udpProbeKindForPort(ports[portIndex]);
+                    pingkk::cli::emitProbeStartEvent(
+                        guiEvents, pingkk::Protocol::Udp, target,
+                        ports[portIndex], localAddresses[targetIndex], udpKind);
                     const pingkk::ProbeResult result = pingkk::probeUdp(
                         target, ports[portIndex], timeoutMilliseconds);
+                    pingkk::cli::emitProbeEvent(
+                        guiEvents, target, ports[portIndex], localAddresses[targetIndex], result);
                     printProbe(target, ports[portIndex], result);
                     recordProbe(result);
                     if (!result.reachable) allReachable = false;

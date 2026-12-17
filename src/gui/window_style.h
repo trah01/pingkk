@@ -1,27 +1,59 @@
 #ifndef PINGKK_WINDOW_STYLE_H
 #define PINGKK_WINDOW_STYLE_H
 
+#include <QColor>
+#include <QComboBox>
+#include <QIcon>
 #include <QString>
 
-class QComboBox;
+namespace pingkk {
+namespace gui {
 
-namespace pingkk { namespace gui {
-namespace colors {
-constexpr const char* surface = "#ffffff";
-constexpr const char* text = "#252a32";
-constexpr const char* muted = "#727a86";
-constexpr const char* border = "#dce0e5";
-constexpr const char* accent = "#1769aa";
-constexpr const char* accentPressed = "#12568c";
-constexpr const char* hover = "#f5f7f9";
-constexpr const char* disabled = "#f7f8fa";
-constexpr const char* selection = "#e8f1f8";
-constexpr const char* danger = "#b23b3b";
-}
+enum class AppTheme {
+    Light = 0,
+    Dark = 1
+};
 
-QString mainWindowStyle();
-// Uses the shared popup list style for a combo box.
+struct ThemePalette {
+    const char* bg;
+    const char* surface;
+    const char* hover;
+    const char* line;
+    const char* lineStrong;
+    const char* ink1;
+    const char* ink2;
+    const char* ink3;
+    const char* accent;
+    const char* accentPressed;
+    const char* accentSoft;
+    const char* err;
+    const char* errSoft;
+    const char* warn;
+    const char* disabled;
+};
+
+AppTheme loadSavedTheme();
+void saveTheme(AppTheme theme);
+AppTheme currentTheme();
+void setCurrentTheme(AppTheme theme);
+const ThemePalette& currentPalette();
+const ThemePalette& paletteForTheme(AppTheme theme);
+
+class FixedPopupComboBox : public QComboBox {
+public:
+    explicit FixedPopupComboBox(QWidget* parent = 0);
+
+protected:
+    void paintEvent(QPaintEvent* event);
+    void showPopup();
+};
+
+QString mainWindowStyle(AppTheme theme = currentTheme());
+QIcon makeSettingsIcon(AppTheme theme, bool showUpdateBadge);
 void configureComboBox(QComboBox* comboBox);
-} }
+void fitComboBoxText(QComboBox* comboBox);
+
+}  // namespace gui
+}  // namespace pingkk
 
 #endif

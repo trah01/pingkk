@@ -1,6 +1,8 @@
 #ifndef PINGKK_CORE_H
 #define PINGKK_CORE_H
 
+#include "pingkk/probe_types.h"
+
 #include <string>
 #include <vector>
 
@@ -8,23 +10,10 @@ namespace pingkk {
 
 enum class IpVersion { V4, V6 };
 
-enum class Protocol {
-    Tcp,
-    Udp
-};
-
 struct ResolvedTarget {
     std::string input;
     std::string host;
     std::string ip;
-};
-
-struct ProbeResult {
-    Protocol protocol;
-    bool reachable;
-    bool definitive;
-    long elapsedMilliseconds;
-    std::string message;
 };
 
 // 从域名、IP 或 URL 中提取可用于网络测试的主机名。

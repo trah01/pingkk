@@ -3,12 +3,13 @@ if(POLICY CMP0091)
     cmake_policy(SET CMP0091 NEW)
 endif()
 
-project(pingkk VERSION 1.0.10 LANGUAGES CXX)
+project(pingkk VERSION 1.1.0 LANGUAGES CXX)
 
 # Keep our executables (including the separately installed CLI) self-contained.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 option(PINGKK_BUILD_GUI "构建 Qt 图形界面" ON)
+option(PINGKK_BUILD_TESTS "构建离线单元测试" OFF)
 if(ANDROID)
     set(default_qt_major 6)
 else()
@@ -49,6 +50,10 @@ endif()
 
 add_library(pingkk_core
     src/core.cpp
+    src/probe/socket_utils.cpp
+    src/probe/tcp_probe.cpp
+    src/probe/udp_payloads.cpp
+    src/probe/udp_probe.cpp
     src/language.cpp
     src/diagnostics.cpp
     src/diagnostics_ipv6.cpp
@@ -59,6 +64,7 @@ target_include_directories(pingkk_core PUBLIC
     include
     ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
+target_include_directories(pingkk_core PRIVATE src)
 
 if(APPLE)
     # 使用系统 SDK 的 libcurl，独立 CLI 不依赖 Homebrew 运行库。
@@ -86,7 +92,13 @@ if(APPLE)
     )
 endif()
 
-add_executable(pingkk src/cli/main.cpp src/cli/arguments.cpp src/cli/update.cpp src/cli/http.cpp)
+add_executable(pingkk
+    src/cli/main.cpp
+    src/cli/arguments.cpp
+    src/cli/output/gui_events.cpp
+    src/cli/update.cpp
+    src/cli/http.cpp
+)
 target_link_libraries(pingkk PRIVATE pingkk_core)
 if(APPLE)
     find_library(CORESERVICES_FRAMEWORK CoreServices REQUIRED)
@@ -128,6 +140,34 @@ if(PINGKK_BUILD_GUI)
             src/gui/timeout_spin_box.h
             src/gui/settings_dialog.cpp
             src/gui/settings_dialog.h
+            src/gui/output/gui_event.cpp
+            src/gui/output/gui_event.h
+            src/gui/output/log_highlighter.cpp
+            src/gui/output/log_highlighter.h
+            src/gui/output/report_exporter.cpp
+            src/gui/output/report_exporter.h
+            src/gui/output/wave_series_store.cpp
+            src/gui/output/wave_series_store.h
+            src/gui/panels/segmented_control.cpp
+            src/gui/panels/segmented_control.h
+            src/gui/panels/test_control_bar.cpp
+            src/gui/panels/test_control_bar.h
+            src/gui/panels/wave_painter.cpp
+            src/gui/panels/wave_painter.h
+            src/gui/support/dialogs.cpp
+            src/gui/support/dialogs.h
+            src/gui/support/cli_installer.cpp
+            src/gui/support/cli_installer.h
+            src/gui/support/test_runner.cpp
+            src/gui/support/test_runner.h
+            src/gui/widgets/mode_tab_bar.cpp
+            src/gui/widgets/mode_tab_bar.h
+            src/gui/widgets/latency_wave_widget.cpp
+            src/gui/widgets/latency_wave_widget.h
+            src/gui/widgets/probe_visual_panel.cpp
+            src/gui/widgets/probe_visual_panel.h
+            src/gui/widgets/tcp_handshake_widget.cpp
+            src/gui/widgets/tcp_handshake_widget.h
             src/gui/update_check.cpp
             src/gui/update_check.h
             src/gui/update_transfer.cpp
@@ -201,4 +241,58 @@ if(TARGET pingkk_gui AND NOT ANDROID)
         RUNTIME DESTINATION bin
         BUNDLE DESTINATION .
     )
+endif()
+
+if(PINGKK_BUILD_TESTS)
+    enable_testing()
+    find_package(Threads REQUIRED)
+    add_executable(test_probe
+        tests/test_probe.cpp
+        src/cli/output/gui_events.cpp
+    )
+    set_target_properties(test_probe PROPERTIES MACOSX_BUNDLE FALSE)
+    target_include_directories(test_probe PRIVATE src)
+    target_link_libraries(test_probe PRIVATE pingkk_core Threads::Threads)
+    add_test(NAME pingkk_probe_tests COMMAND test_probe)
+
+    if(TARGET pingkk_gui AND NOT ANDROID)
+        add_executable(test_gui_events
+            tests/test_gui_events.cpp
+            src/cli/output/gui_events.cpp
+            src/gui/window_style.cpp
+            src/gui/window_style.h
+            src/gui/timeout_spin_box.cpp
+            src/gui/timeout_spin_box.h
+            src/gui/settings_dialog.cpp
+            src/gui/settings_dialog.h
+            src/gui/update_check.cpp
+            src/gui/update_check.h
+            src/gui/update_transfer.cpp
+            src/gui/update_transfer.h
+            src/gui/update_installer.cpp
+            src/gui/update_installer.h
+            src/gui/output/gui_event.cpp
+            src/gui/output/gui_event.h
+            src/gui/output/log_highlighter.cpp
+            src/gui/output/log_highlighter.h
+            src/gui/output/wave_series_store.cpp
+            src/gui/output/wave_series_store.h
+            src/gui/panels/segmented_control.cpp
+            src/gui/panels/segmented_control.h
+            src/gui/panels/wave_painter.cpp
+            src/gui/panels/wave_painter.h
+            src/gui/widgets/mode_tab_bar.cpp
+            src/gui/widgets/mode_tab_bar.h
+            src/gui/widgets/latency_wave_widget.cpp
+            src/gui/widgets/latency_wave_widget.h
+            src/gui/widgets/probe_visual_panel.cpp
+            src/gui/widgets/probe_visual_panel.h
+            src/gui/widgets/tcp_handshake_widget.cpp
+            src/gui/widgets/tcp_handshake_widget.h
+        )
+        set_target_properties(test_gui_events PROPERTIES AUTOMOC ON MACOSX_BUNDLE FALSE)
+        target_include_directories(test_gui_events PRIVATE src)
+        target_link_libraries(test_gui_events PRIVATE pingkk_core Qt${PINGKK_QT_MAJOR}::Widgets Qt${PINGKK_QT_MAJOR}::Network)
+        add_test(NAME pingkk_gui_event_tests COMMAND test_gui_events)
+    endif()
 endif()
