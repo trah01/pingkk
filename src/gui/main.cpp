@@ -75,11 +75,13 @@ int main(int argc, char* argv[]) {
                     if (succeeded) {
                         pingkk::gui::showTextMessage(&window, title,
                             english ? QString("Updated to version %1.").arg(PINGKK_VERSION)
-                                    : QString::fromUtf8("已更新到版本 %1。").arg(PINGKK_VERSION));
+                                    : QString::fromUtf8("已更新到版本 %1。").arg(PINGKK_VERSION),
+                            QString(), pingkk::gui::DialogTone::Success);
                     } else {
                         pingkk::gui::showTextMessage(&window, title,
                             (english ? "The update could not be completed.\n" : QString::fromUtf8("更新未完成。\n"))
-                            + lines.value(1) + "\n" + (english ? "Log: " : QString::fromUtf8("日志：")) + log);
+                            + lines.value(1) + "\n" + (english ? "Log: " : QString::fromUtf8("日志：")) + log,
+                            QString(), pingkk::gui::DialogTone::Error);
                     }
                 });
             }

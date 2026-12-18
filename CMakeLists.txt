@@ -3,7 +3,7 @@ if(POLICY CMP0091)
     cmake_policy(SET CMP0091 NEW)
 endif()
 
-project(pingkk VERSION 1.1.0 LANGUAGES CXX)
+project(pingkk VERSION 1.1.1 LANGUAGES CXX)
 
 # Keep our executables (including the separately installed CLI) self-contained.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -275,12 +275,20 @@ if(PINGKK_BUILD_TESTS)
             src/gui/output/gui_event.h
             src/gui/output/log_highlighter.cpp
             src/gui/output/log_highlighter.h
+            src/gui/output/report_exporter.cpp
+            src/gui/output/report_exporter.h
             src/gui/output/wave_series_store.cpp
             src/gui/output/wave_series_store.h
             src/gui/panels/segmented_control.cpp
             src/gui/panels/segmented_control.h
+            src/gui/panels/test_control_bar.cpp
+            src/gui/panels/test_control_bar.h
             src/gui/panels/wave_painter.cpp
             src/gui/panels/wave_painter.h
+            src/gui/support/dialogs.cpp
+            src/gui/support/dialogs.h
+            src/gui/support/test_runner.cpp
+            src/gui/support/test_runner.h
             src/gui/widgets/mode_tab_bar.cpp
             src/gui/widgets/mode_tab_bar.h
             src/gui/widgets/latency_wave_widget.cpp

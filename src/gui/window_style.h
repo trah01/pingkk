@@ -24,11 +24,17 @@ struct ThemePalette {
     const char* ink2;
     const char* ink3;
     const char* accent;
+    const char* accentHover;
     const char* accentPressed;
     const char* accentSoft;
+    const char* onAccent;
+    const char* ok;
+    const char* okSoft;
     const char* err;
     const char* errSoft;
     const char* warn;
+    const char* warnSoft;
+    const char* chipActive;
     const char* disabled;
 };
 

@@ -131,6 +131,7 @@ classify_asset() {
     esac
 
     case "${name}" in
+        *-macos-*-cli.zip) pkg="other" ;;
         *.tar.gz|*.tgz) pkg="tar.gz" ;;
         *.tar.xz) pkg="tar.xz" ;;
         *.deb) pkg="deb" ;;

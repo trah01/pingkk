@@ -132,7 +132,7 @@ void MainWindow::buildInterface() {
     // 2. Main open canvas
     QWidget* canvas = new QWidget(central);
     QVBoxLayout* root = new QVBoxLayout(canvas);
-    root->setContentsMargins(32, 24, 32, 22);
+    root->setContentsMargins(24, 18, 24, 18);
     root->setSpacing(0);
 
     controlBar_ = new TestControlBar(canvas);
@@ -172,7 +172,7 @@ void MainWindow::buildInterface() {
     outputEdit_->setFrameShape(QFrame::NoFrame);
     outputEdit_->setObjectName("outputEdit");
     QFont logFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    logFont.setPixelSize(12);
+    logFont.setPixelSize(14);
     outputEdit_->setFont(logFont);
     highlighter_ = new LogHighlighter(outputEdit_->document());
     root->addWidget(outputEdit_, 1);
@@ -329,7 +329,8 @@ void MainWindow::showInputError(const QString& message) {
     showTextMessage(this,
                     english_ ? "Cannot start" : QString::fromUtf8("无法开始测试"),
                     message,
-                    english_ ? "OK" : QString::fromUtf8("知道了"));
+                    english_ ? "OK" : QString::fromUtf8("知道了"),
+                    pingkk::gui::DialogTone::Warning);
 }
 
 void MainWindow::showSettings() {

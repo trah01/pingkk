@@ -14,8 +14,6 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
-#include <io.h>
-#include <cstdio>
 #else
 #include <cerrno>
 #include <cstdlib>
@@ -40,36 +38,7 @@ std::string trimmedLower(std::string value) {
     return value;
 }
 
-bool interactiveInput() {
-#ifdef _WIN32
-    return _isatty(_fileno(stdin)) != 0;
-#else
-    return isatty(STDIN_FILENO) != 0;
-#endif
-}
-
-// Returns auto, cn or global. Non-interactive runs keep the automatic channel.
-std::string chooseChannel() {
-    if (!interactiveInput()) return "auto";
-    std::cout << text("请选择更新渠道：\n"
-                      "  1. 自动：先连海外 GitHub，不通时改用国内\n"
-                      "  2. 国内\n"
-                      "  3. 海外：GitHub\n"
-                      "请输入 1、2 或 3，直接回车选 1：");
-    std::string answer;
-    for (;;) {
-        if (!std::getline(std::cin, answer)) {
-            std::cout << "\n";
-            return "auto";
-        }
-        answer = trimmedLower(answer);
-        if (answer.empty() || answer == "1") return "auto";
-        if (answer == "2") return "cn";
-        if (answer == "3") return "global";
-        std::cout << text("请输入 1、2 或 3，直接回车选 1：");
-    }
-}
-
+// Command-line updates use the unified AdminHub channel (update.trah.cn).
 int preparationError() {
     std::cerr << text("无法准备更新程序，请检查程序目录或用户目录的写入权限。\n");
     return 1;
@@ -138,7 +107,7 @@ bool writeScript(int file, const char* script) {
 
 }  // namespace
 
-static int runReleaseHelper(bool guiInstaller, const std::string& channel) {
+static int runReleaseHelper(bool guiInstaller) {
 #ifdef _WIN32
     std::vector<wchar_t> executable(32768, 0);
     const DWORD length = GetModuleFileNameW(NULL, &executable[0], static_cast<DWORD>(executable.size()));
@@ -195,7 +164,6 @@ static int runReleaseHelper(bool guiInstaller, const std::string& channel) {
         L" -ParentPid " + std::to_wstring(GetCurrentProcessId());
     if (isEnglish()) command += L" -English";
     if (guiInstaller) command += L" -GuiInstaller";
-    command += L" -Channel " + std::wstring(channel.begin(), channel.end());
     std::vector<wchar_t> raw(command.begin(), command.end());
     raw.push_back(0);
     STARTUPINFOW startup = {};
@@ -242,7 +210,7 @@ static int runReleaseHelper(bool guiInstaller, const std::string& channel) {
     const pid_t child = fork();
     if (child == 0) {
         execl("/bin/sh", "sh", &path[0], target.c_str(), PINGKK_VERSION, isEnglish() ? "en" : "zh",
-              guiInstaller ? "gui" : "update", channel.c_str(),
+              guiInstaller ? "gui" : "update",
               static_cast<char*>(NULL));
         _exit(127);
     }
@@ -258,11 +226,11 @@ static int runReleaseHelper(bool guiInstaller, const std::string& channel) {
 }
 
 int updateCommand() {
-    return runReleaseHelper(false, chooseChannel());
+    return runReleaseHelper(false);
 }
 
 int updateGuiCommand() {
-    const int status = runReleaseHelper(true, chooseChannel());
+    const int status = runReleaseHelper(true);
     if (status != 0) {
         std::cerr << text("可手动下载安装包：\n")
                   << PINGKK_PROJECT_URL "/releases\n";

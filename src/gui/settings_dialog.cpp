@@ -32,10 +32,20 @@ QFrame* makeSectionRule(QWidget* parent) {
     return rule;
 }
 
+#ifndef Q_OS_ANDROID
+QFrame* makeVerticalRule(QWidget* parent) {
+    QFrame* rule = new QFrame(parent);
+    rule->setObjectName("verticalRule");
+    rule->setFrameShape(QFrame::NoFrame);
+    rule->setFixedWidth(1);
+    return rule;
+}
+#endif
+
 QHBoxLayout* makePreferenceRow(QLabel*& titleOut, QWidget* control, QWidget* parent) {
     QHBoxLayout* row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(16);
+    row->setSpacing(12);
     titleOut = new QLabel(parent);
     titleOut->setObjectName("settingsRowTitle");
     row->addWidget(titleOut, 1);
@@ -54,12 +64,12 @@ SettingsDialog::SettingsDialog(const SettingsState& state,
       callbacks_(callbacks),
       currentUpdate_(initialUpdate) {
 #ifndef Q_OS_ANDROID
-    setMinimumWidth(452);
+    setMinimumWidth(580);
 #endif
     setStyleSheet(pingkk::gui::mainWindowStyle(state.theme));
 
     QVBoxLayout* root = new QVBoxLayout(this);
-    root->setContentsMargins(28, 24, 28, 22);
+    root->setContentsMargins(24, 20, 24, 18);
     root->setSpacing(0);
     root->setSizeConstraint(QLayout::SetFixedSize);
 
@@ -75,15 +85,15 @@ SettingsDialog::SettingsDialog(const SettingsState& state,
     header->addStretch(1);
     header->addWidget(versionLabel_);
     root->addLayout(header);
-    root->addSpacing(16);
+    root->addSpacing(14);
     root->addWidget(makeSectionRule(this));
-    root->addSpacing(16);
+    root->addSpacing(14);
 
     // Section 1: Preferences
     prefHeading_ = new QLabel(this);
     prefHeading_->setObjectName("settingsHeading");
     root->addWidget(prefHeading_);
-    root->addSpacing(12);
+    root->addSpacing(10);
 
     const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
 
@@ -125,26 +135,50 @@ SettingsDialog::SettingsDialog(const SettingsState& state,
         QStringList() << QString::fromUtf8("浅色") << QString::fromUtf8("深色"), this);
     themeSeg_->setCurrentIndex(state.theme == pingkk::gui::AppTheme::Dark ? 1 : 0);
 
+#ifdef Q_OS_ANDROID
     QVBoxLayout* prefs = new QVBoxLayout;
     prefs->setContentsMargins(0, 0, 0, 0);
-    prefs->setSpacing(12);
+    prefs->setSpacing(10);
     prefs->addLayout(makePreferenceRow(ipRowTitle_, ipSeg_, this));
+    prefs->addLayout(makePreferenceRow(outputRowTitle_, outputSeg_, this));
     prefs->addLayout(makePreferenceRow(timeoutRowTitle_, timeoutSpin_, this));
     prefs->addLayout(makePreferenceRow(httpTimeoutRowTitle_, httpTimeoutSpin_, this));
-    prefs->addLayout(makePreferenceRow(outputRowTitle_, outputSeg_, this));
     prefs->addLayout(makePreferenceRow(langRowTitle_, langSeg_, this));
     prefs->addLayout(makePreferenceRow(themeRowTitle_, themeSeg_, this));
     root->addLayout(prefs);
+#else
+    QVBoxLayout* leftCol = new QVBoxLayout;
+    leftCol->setContentsMargins(0, 0, 0, 0);
+    leftCol->setSpacing(10);
+    leftCol->addLayout(makePreferenceRow(ipRowTitle_, ipSeg_, this));
+    leftCol->addLayout(makePreferenceRow(timeoutRowTitle_, timeoutSpin_, this));
+    leftCol->addLayout(makePreferenceRow(langRowTitle_, langSeg_, this));
 
-    root->addSpacing(18);
+    QVBoxLayout* rightCol = new QVBoxLayout;
+    rightCol->setContentsMargins(0, 0, 0, 0);
+    rightCol->setSpacing(10);
+    rightCol->addLayout(makePreferenceRow(outputRowTitle_, outputSeg_, this));
+    rightCol->addLayout(makePreferenceRow(httpTimeoutRowTitle_, httpTimeoutSpin_, this));
+    rightCol->addLayout(makePreferenceRow(themeRowTitle_, themeSeg_, this));
+
+    QHBoxLayout* prefsColumns = new QHBoxLayout;
+    prefsColumns->setContentsMargins(0, 0, 0, 0);
+    prefsColumns->setSpacing(18);
+    prefsColumns->addLayout(leftCol, 1);
+    prefsColumns->addWidget(makeVerticalRule(this));
+    prefsColumns->addLayout(rightCol, 1);
+    root->addLayout(prefsColumns);
+#endif
+
+    root->addSpacing(14);
     root->addWidget(makeSectionRule(this));
-    root->addSpacing(16);
+    root->addSpacing(14);
 
     // Section 2: Software Update
     updateHeading_ = new QLabel(this);
     updateHeading_->setObjectName("settingsHeading");
     root->addWidget(updateHeading_);
-    root->addSpacing(10);
+    root->addSpacing(8);
 
     QHBoxLayout* updateRow = new QHBoxLayout;
     updateRow->setContentsMargins(0, 0, 0, 0);
@@ -164,13 +198,14 @@ SettingsDialog::SettingsDialog(const SettingsState& state,
 
     statusLabel_ = new QLabel(this);
     statusLabel_->setObjectName("mutedLabel");
+    statusLabel_->setContentsMargins(0, 8, 0, 0);
     statusLabel_->setWordWrap(true);
     statusLabel_->hide();
-    root->addSpacing(8);
     root->addWidget(statusLabel_);
 
     notesLabel_ = new QLabel(this);
     notesLabel_->setObjectName("mutedLabel");
+    notesLabel_->setContentsMargins(0, 4, 0, 0);
     notesLabel_->setTextFormat(Qt::PlainText);
     notesLabel_->setWordWrap(true);
     notesLabel_->hide();
@@ -181,9 +216,9 @@ SettingsDialog::SettingsDialog(const SettingsState& state,
     progressBar_->hide();
     root->addWidget(progressBar_);
 
-    root->addSpacing(18);
+    root->addSpacing(14);
     root->addWidget(makeSectionRule(this));
-    root->addSpacing(16);
+    root->addSpacing(14);
 
     // Footer actions
     QHBoxLayout* footer = new QHBoxLayout;

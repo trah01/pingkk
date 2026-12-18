@@ -43,7 +43,7 @@ QImage renderReportImage(const ReportExportData& data) {
     const int logTop = logTitleTop + 48;
 
     QFont bodyFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    bodyFont.setPixelSize(19);
+    bodyFont.setPixelSize(21);
     const int logTextWidth = contentWidth - logPadding * 2;
     const int logLineGap = 6;
     int logTextHeight = 0;
@@ -176,7 +176,9 @@ void exportReportImage(QWidget* parent, const ReportExportData& data) {
             parent,
             data.english ? "Nothing to export" : QString::fromUtf8("暂无测试结果"),
             data.english ? "Run a test before exporting the report."
-                         : QString::fromUtf8("请先执行测试，再导出报告图片。"));
+                         : QString::fromUtf8("请先执行测试，再导出报告图片。"),
+            QString(),
+            DialogTone::Warning);
         return;
     }
 
@@ -192,7 +194,9 @@ void exportReportImage(QWidget* parent, const ReportExportData& data) {
                        report.save(&file, "PNG") && file.flush();
     file.close();
     if (!saved) {
-        showTextMessage(parent, title, data.english ? "Save failed." : QString::fromUtf8("保存失败。"));
+        showTextMessage(parent, title,
+                        data.english ? "Save failed." : QString::fromUtf8("保存失败。"),
+                        QString(), DialogTone::Error);
         return;
     }
     const auto context = QNativeInterface::QAndroidApplication::context();
@@ -203,14 +207,17 @@ void exportReportImage(QWidget* parent, const ReportExportData& data) {
     showTextMessage(parent, title,
                     copied ? (data.english ? "Report saved and copied."
                                            : QString::fromUtf8("报告已保存并复制，可粘贴发送。"))
-                           : (data.english ? "Report saved." : QString::fromUtf8("报告已保存。")));
+                           : (data.english ? "Report saved." : QString::fromUtf8("报告已保存。")),
+                    QString(), DialogTone::Success);
 #else
     QApplication::clipboard()->setImage(report);
     showTextMessage(
         parent,
         data.english ? "Report copied" : QString::fromUtf8("导出完成"),
         data.english ? "The report image is in the clipboard and ready to paste."
-                     : QString::fromUtf8("报告图片已复制到剪切板，可以直接粘贴发送。"));
+                     : QString::fromUtf8("报告图片已复制到剪切板，可以直接粘贴发送。"),
+        QString(),
+        DialogTone::Success);
 #endif
 }
 

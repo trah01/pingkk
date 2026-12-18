@@ -66,19 +66,21 @@ TestControlBar::TestControlBar(QWidget* parent)
     barFrame_ = new QFrame(this);
     barFrame_->setObjectName("commandBarFrame");
     barFrame_->setFrameShape(QFrame::NoFrame);
-    barFrame_->setFixedHeight(44);
+    barFrame_->setFixedHeight(42);
 
     QHBoxLayout* barLayout = new QHBoxLayout(barFrame_);
-    barLayout->setContentsMargins(14, 5, 6, 5);
-    barLayout->setSpacing(10);
+    barLayout->setContentsMargins(10, 4, 4, 4);
+    barLayout->setSpacing(8);
 
-    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    mono.setPixelSize(13);
+    QFont inputMono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    inputMono.setPixelSize(15);
+    QFont proxyMono = inputMono;
+    proxyMono.setPixelSize(14);
 
     httpSchemeCombo_ = new FixedPopupComboBox(barFrame_);
     httpSchemeCombo_->setObjectName("inlineSchemeCombo");
     httpSchemeCombo_->addItems(QStringList() << "https://" << "http://");
-    httpSchemeCombo_->setFixedWidth(84);
+    httpSchemeCombo_->setFixedWidth(74);
     httpSchemeCombo_->setVisible(false);
     configureComboBox(httpSchemeCombo_);
 
@@ -87,8 +89,9 @@ TestControlBar::TestControlBar(QWidget* parent)
 
     targetEdit_ = new QLineEdit(barFrame_);
     targetEdit_->setObjectName("commandHostInput");
-    targetEdit_->setFont(mono);
+    targetEdit_->setFont(inputMono);
     targetEdit_->setFrame(false);
+    targetEdit_->setTextMargins(0, 0, 0, 0);
     targetEdit_->installEventFilter(this);
 
     portSection_ = new QWidget(barFrame_);
@@ -97,23 +100,23 @@ TestControlBar::TestControlBar(QWidget* parent)
     portLayout->setContentsMargins(0, 0, 0, 0);
     portLayout->setSpacing(6);
     portLayout->addWidget(makeVerticalDivider(portSection_));
-    portColon_ = new QLabel(":", portSection_);
-    portColon_->setObjectName("mutedLabel");
-    portColon_->setFont(mono);
+    portLabel_ = new QLabel(QString::fromUtf8("端口"), portSection_);
+    portLabel_->setObjectName("portFieldLabel");
     portEdit_ = new QLineEdit("443", portSection_);
     portEdit_->setObjectName("commandPortInput");
-    portEdit_->setFont(mono);
+    portEdit_->setFont(inputMono);
     portEdit_->setFrame(false);
-    portEdit_->setFixedWidth(68);
+    portEdit_->setTextMargins(0, 0, 0, 0);
+    portEdit_->setFixedWidth(72);
     portEdit_->installEventFilter(this);
-    portLayout->addWidget(portColon_);
+    portLayout->addWidget(portLabel_);
     portLayout->addWidget(portEdit_);
 
     runModeSection_ = new QWidget(barFrame_);
     runModeSection_->setObjectName("commandInlineGroup");
     QHBoxLayout* modeLayout = new QHBoxLayout(runModeSection_);
     modeLayout->setContentsMargins(0, 0, 0, 0);
-    modeLayout->setSpacing(8);
+    modeLayout->setSpacing(6);
     modeLayout->addWidget(makeVerticalDivider(runModeSection_));
     onceChip_ = new QPushButton(runModeSection_);
     onceChip_->setObjectName("modeChipButton");
@@ -130,7 +133,7 @@ TestControlBar::TestControlBar(QWidget* parent)
     actionButton_->setObjectName("primaryButton");
     actionButton_->setCursor(Qt::PointingHandCursor);
     actionButton_->setMinimumWidth(68);
-    actionButton_->setFixedHeight(32);
+    actionButton_->setFixedHeight(30);
 
     barLayout->addWidget(httpSchemeCombo_);
     barLayout->addWidget(schemeDivider_);
@@ -147,7 +150,7 @@ TestControlBar::TestControlBar(QWidget* parent)
     useProxyCheckBox_ = new MinimalCheckBox(httpProxyRow_);
     useProxyCheckBox_->setObjectName("useProxyCheckBox");
     proxyEdit_ = new QLineEdit(QSettings().value("proxy/url").toString(), httpProxyRow_);
-    proxyEdit_->setFont(mono);
+    proxyEdit_->setFont(proxyMono);
     proxyEdit_->setClearButtonEnabled(true);
     proxyEdit_->setPlaceholderText("http://127.0.0.1:7890");
     proxyRow->addWidget(useProxyCheckBox_);
@@ -208,6 +211,7 @@ void TestControlBar::setBarFocused(bool focused) {
 
 void TestControlBar::setEnglish(bool english) {
     english_ = english;
+    portLabel_->setText(english_ ? QStringLiteral("Port") : QString::fromUtf8("端口"));
     onceChip_->setText(english_ ? "Once" : QString::fromUtf8("单次"));
     loopChip_->setText(english_ ? "Loop" : QString::fromUtf8("持续"));
     useProxyCheckBox_->setText(english_ ? "Use proxy" : QString::fromUtf8("使用代理"));

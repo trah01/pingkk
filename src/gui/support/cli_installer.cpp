@@ -63,7 +63,9 @@ QString appleScriptQuote(QString value) {
 void showInstallError(QWidget* parent, bool english, const QString& message) {
     showTextMessage(parent,
                     english ? "Cannot start" : QString::fromUtf8("无法安装"),
-                    message);
+                    message,
+                    QString(),
+                    DialogTone::Error);
 }
 
 }  // namespace
@@ -119,7 +121,9 @@ void installCommandLineBinary(QWidget* parent, const QString& source, bool engli
         parent,
         english ? "Installed" : QString::fromUtf8("安装完成"),
         english ? "The pingkk command was installed. Open a new terminal to use it."
-                : QString::fromUtf8("pingkk 命令已安装，请打开新的终端窗口使用。"));
+                : QString::fromUtf8("pingkk 命令已安装，请打开新的终端窗口使用。"),
+        QString(),
+        DialogTone::Success);
 #elif defined(Q_OS_MACOS)
     const QString destination = "/usr/local/bin/pingkk";
     const QString command = "/bin/mkdir -p /usr/local/bin && /usr/bin/install -m 755 " +
@@ -139,7 +143,9 @@ void installCommandLineBinary(QWidget* parent, const QString& source, bool engli
         parent,
         english ? "Installed" : QString::fromUtf8("安装完成"),
         english ? "The pingkk command was installed in /usr/local/bin."
-                : QString::fromUtf8("pingkk 命令已安装到 /usr/local/bin。"));
+                : QString::fromUtf8("pingkk 命令已安装到 /usr/local/bin。"),
+        QString(),
+        DialogTone::Success);
 #else
     const QString directory = QDir(
         QStandardPaths::writableLocation(QStandardPaths::HomeLocation))
@@ -161,7 +167,9 @@ void installCommandLineBinary(QWidget* parent, const QString& source, bool engli
         parent,
         english ? "Installed" : QString::fromUtf8("安装完成"),
         english ? "The pingkk command was installed in ~/.local/bin."
-                : QString::fromUtf8("pingkk 命令已安装到 ~/.local/bin。"));
+                : QString::fromUtf8("pingkk 命令已安装到 ~/.local/bin。"),
+        QString(),
+        DialogTone::Success);
 #endif
 }
 

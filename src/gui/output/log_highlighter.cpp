@@ -43,7 +43,8 @@ LogTone logToneForLine(const QString& text) {
                         line.contains(QString::fromUtf8("协议未开放")) ||
                         line.contains(QString::fromUtf8("项不通")) ||
                         line.contains(QString::fromUtf8("项未开放")) ||
-                        line == QString::fromUtf8("请求超时") ||
+                        line.contains(QString::fromUtf8("请求超时")) ||
+                        line.contains(QString::fromUtf8("不可达")) ||
                         line.startsWith(QString::fromUtf8("无法")) ||
                         line.contains(QString::fromUtf8("异常")) ||
                         line.contains(QString::fromUtf8("尚未响应")) ||
@@ -123,10 +124,10 @@ LogTone logToneForLine(const QString& text) {
 QColor colorForLogTone(LogTone tone, AppTheme theme) {
     const ThemePalette& pal = paletteForTheme(theme);
     switch (tone) {
-        case LogToneSuccess: return QColor(pal.ink1);
+        case LogToneSuccess: return QColor(pal.ok);
         case LogToneFailure: return QColor(pal.err);
         case LogToneWarning: return QColor(pal.warn);
-        case LogToneSection: return QColor(pal.ink1);
+        case LogToneSection: return QColor(pal.accent);
         default: return QColor(pal.ink2);
     }
 }
@@ -146,7 +147,7 @@ void LogHighlighter::highlightBlock(const QString& text) {
     format.setForeground(colorForLogTone(tone));
     if (tone == LogToneSection) {
         format.setFontWeight(QFont::DemiBold);
-    } else if (tone == LogToneFailure) {
+    } else if (tone == LogToneFailure || tone == LogToneSuccess) {
         format.setFontWeight(QFont::Medium);
     }
     setFormat(0, text.size(), format);

@@ -1,10 +1,9 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)][string]$Target,
     [Parameter(Mandatory=$true)][string]$CurrentVersion,
     [Parameter(Mandatory=$true)][int]$ParentPid,
     [switch]$English,
-    [switch]$GuiInstaller,
-    [ValidateSet('auto', 'cn', 'global')][string]$Channel = 'auto'
+    [switch]$GuiInstaller
 )
 $ErrorActionPreference = 'Stop'
 $workDir = $null
@@ -21,51 +20,8 @@ function No-UpdateNeeded([string]$SourceVersion) {
     if ([Version]$SourceVersion -eq [Version]$CurrentVersion) {
         Say "当前版本 $CurrentVersion 已是最新。" "Current version $CurrentVersion is up to date."
     } else {
-        Say "下载源版本 $SourceVersion 较旧，保留当前版本 $CurrentVersion。" "The source version $SourceVersion is older; keeping current version $CurrentVersion."
+        Say "更新源版本 $SourceVersion 较旧，保留当前版本 $CurrentVersion。" "The source version $SourceVersion is older; keeping current version $CurrentVersion."
     }
-}
-# Use HttpWebRequest so the entire GitHub probe has a millisecond deadline,
-# including redirects. Windows PowerShell 5.1 has no equivalent IWR deadline.
-function Get-GitHubRelease([int]$LimitMs) {
-    $watch = [Diagnostics.Stopwatch]::StartNew()
-    $url = 'https://github.com/trah01/pingkk/releases/latest'
-    for ($redirect = 0; $redirect -lt 8; $redirect++) {
-        $remaining = $LimitMs - [int]$watch.ElapsedMilliseconds
-        if ($remaining -le 0) { return $null }
-        $request = [Net.HttpWebRequest]::Create($url)
-        $request.Method = 'HEAD'
-        $request.AllowAutoRedirect = $false
-        $request.Timeout = $remaining
-        $request.ReadWriteTimeout = $remaining
-        $request.UserAgent = 'pingkk-updater'
-        $response = $null
-        $pending = $null
-        try {
-            $pending = $request.BeginGetResponse($null, $null)
-            $remaining = $LimitMs - [int]$watch.ElapsedMilliseconds
-            if ($remaining -le 0 -or -not $pending.AsyncWaitHandle.WaitOne($remaining)) {
-                $request.Abort()
-                return $null
-            }
-            $response = $request.EndGetResponse($pending)
-            if ($watch.ElapsedMilliseconds -gt $LimitMs) { return $null }
-            $status = [int]$response.StatusCode
-            if ($status -ge 300 -and $status -lt 400) {
-                $next = [Uri]::new([Uri]$url, $response.Headers['Location'])
-                if ($next.Scheme -ne 'https' -or $next.Host -ne 'github.com') { return $null }
-                $url = $next.AbsoluteUri
-                continue
-            }
-            if ($status -ne 200 -or $url -notmatch '^https://github\.com/trah01/pingkk/releases/tag/(v?\d+\.\d+\.\d+)$') { return $null }
-            return $Matches[1]
-        } catch {
-            return $null
-        } finally {
-            if ($response) { $response.Close() }
-            if ($pending -and $pending.IsCompleted) { $pending.AsyncWaitHandle.Close() }
-        }
-    }
-    return $null
 }
 function Download([string]$Url, [string]$Destination, [int]$ConnectSeconds) {
     # Windows 7 may not have curl. HttpWebRequest works with TLS 1.2 in PS 5.1.
@@ -105,87 +61,60 @@ try {
     $architecture = $env:PROCESSOR_ARCHITEW6432
     if (-not $architecture) { $architecture = $env:PROCESSOR_ARCHITECTURE }
     switch ($architecture.ToUpperInvariant()) {
-        'ARM64' { $platform = 'windows-arm64' }
-        'AMD64' {
-            if ([Environment]::OSVersion.Version -lt [Version]'10.0.17763') { $platform = 'windows-x64-legacy' }
-            else { $platform = 'windows-x64' }
-        }
+        'ARM64' { $arch = 'arm64' }
+        'AMD64' { $arch = 'amd64' }
+        'X86'   { $arch = 'x86' }
         default { throw "Unsupported Windows architecture: $architecture" }
     }
-    $asset = "pingkk-$platform-cli.zip"
-    if ($GuiInstaller) { $asset = "pingkk-$platform-setup.exe" }
+    $packageType = if ($GuiInstaller) { 'exe' } else { 'zip' }
     # The launcher has already selected a writable installation or user directory.
     $workDir = $PSCommandPath + '.work-' + [Guid]::NewGuid().ToString('N')
     New-Item -ItemType Directory -Path $workDir | Out-Null
+
     if ($GuiInstaller) {
-        Say "正在查找图形界面安装包：${asset}……" "Looking for the GUI installer: $asset..."
+        Say '正在检查图形界面更新（update.trah.cn）……' 'Checking for GUI updates (update.trah.cn)...'
+    } else {
+        Say '正在检查更新（update.trah.cn）……' 'Checking for updates (update.trah.cn)...'
     }
-    $mirror = 'https://f.trah.cn/pingkk/latest'
-    # Automatic mode gives GitHub 1 second before switching to the domestic mirror;
-    # an explicitly selected overseas channel waits longer and never switches.
-    $githubSeconds = 1
-    if ($Channel -eq 'global') { $githubSeconds = 10 }
-    $tag = $null
-    switch ($Channel) {
-        'auto' { Say '正在检查更新：先连接海外渠道 GitHub（1 秒超时），不通时改用国内渠道……' 'Checking for updates: trying GitHub first (1-second timeout), then the domestic mirror...' }
-        'cn' { Say '正在检查更新：国内渠道……' 'Checking for updates: domestic channel...' }
-        'global' { Say '正在检查更新：海外渠道 GitHub……' 'Checking for updates: GitHub...' }
+
+    $checkUrl = "https://update.trah.cn/v1/updates/check?app_key=pingkk&platform=windows&arch=$arch&channel=stable&package_type=$packageType&current_version=$CurrentVersion"
+    $checkFile = Join-Path $workDir 'check.json'
+    Download $checkUrl $checkFile 15
+    $metadata = Get-Content -LiteralPath $checkFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $tag = ([string]$metadata.latest_version).Trim().TrimStart('v')
+    if ($tag -notmatch '^\d+\.\d+\.\d+$') {
+        throw (Text '更新服务器未返回有效的版本号，当前程序未改动。' 'The update server did not return a valid version.')
     }
-    if ($Channel -ne 'cn') { $tag = Get-GitHubRelease ($githubSeconds * 1000) }
-    if ($Channel -eq 'global' -and -not $tag) {
-        throw (Text '无法连接 GitHub，当前程序未改动。可改用国内渠道重试。' 'Unable to reach GitHub. The current program was not changed. Try the domestic channel instead.')
-    }
-    if (-not $GuiInstaller -and $tag -and [Version]$tag.TrimStart('v') -le [Version]$CurrentVersion) {
-        No-UpdateNeeded $tag.TrimStart('v')
+    if (-not $GuiInstaller -and [Version]$tag -le [Version]$CurrentVersion) {
+        No-UpdateNeeded $tag
         return
     }
-    $source = 'mirror'
-    $base = $mirror
-    if ($tag) {
-        $source = 'github'
-        $base = "https://github.com/trah01/pingkk/releases/download/$tag"
-        Say '正在从 GitHub Releases 下载……' 'Downloading from GitHub Releases...'
-        try {
-            Download "$base/SHA256SUMS.txt" (Join-Path $workDir 'SHA256SUMS.txt') $githubSeconds
-            Download "$base/$asset" (Join-Path $workDir $asset) $githubSeconds
-        } catch {
-            if ($Channel -ne 'auto') {
-                throw (Text '从 GitHub 下载失败，当前程序未改动。可改用国内渠道重试。' 'Download from GitHub failed. The current program was not changed. Try the domestic channel instead.')
-            }
-            $source = 'mirror'
-        }
+    $assetInfo = $metadata.asset
+    if (-not $assetInfo) {
+        throw (Text '当前平台暂无可用安装包，当前程序未改动。' 'No downloadable package is available for this platform.')
     }
-    if ($source -eq 'mirror') {
-        $base = $mirror
-        if ($Channel -eq 'auto') {
-            Say 'GitHub 不可用，改从国内渠道下载。' 'GitHub is unavailable; downloading from the domestic channel.'
-        }
-        $manifest = Join-Path $workDir 'version.json'
-        Download "$base/version.json" $manifest 10
-        $metadata = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
-        $tag = [string]$metadata.tag_name
-        if ($tag -notmatch '^v?\d+\.\d+\.\d+$') { throw 'Invalid official version information.' }
-        if (-not $GuiInstaller -and [Version]$tag.TrimStart('v') -le [Version]$CurrentVersion) {
-            No-UpdateNeeded $tag.TrimStart('v')
-            return
-        }
-        Download "$base/SHA256SUMS.txt" (Join-Path $workDir 'SHA256SUMS.txt') 10
-        Download "$base/$asset" (Join-Path $workDir $asset) 10
+    $downloadUrl = ([string]$assetInfo.download_url).Trim()
+    if (-not $downloadUrl.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase)) {
+        throw (Text '更新下载链接无效，当前程序未改动。' 'Invalid download URL returned by the update server.')
     }
-    $expected = $null
-    foreach ($line in (Get-Content -LiteralPath (Join-Path $workDir 'SHA256SUMS.txt'))) {
-        if ($line.Trim() -match ('^([a-fA-F0-9]{64})\s+\*?' + [Regex]::Escape($asset) + '$')) {
-            $expected = $Matches[1]
-            break
-        }
+    $expected = ([string]$assetInfo.sha256).Trim().ToLowerInvariant()
+    if ($expected -notmatch '^[a-f0-9]{64}$') {
+        throw (Text '更新源缺少有效的 SHA256 校验信息。' 'The update server did not provide a valid SHA256 checksum.')
     }
-    if (-not $expected) { throw "No valid SHA256 checksum was found for $asset." }
+    $asset = [IO.Path]::GetFileName(([string]$assetInfo.file_name).Trim())
+    if (-not $asset -or $asset -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]*$') {
+        throw (Text '更新包文件名无效，当前程序未改动。' 'Invalid package file name returned by the update server.')
+    }
+
+    Say "正在下载 ${asset}……" "Downloading $asset..."
     $archive = Join-Path $workDir $asset
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $expected) {
-        throw 'SHA256 verification failed. The current program was not changed.'
+    Download $downloadUrl $archive 15
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant() -ne $expected) {
+        throw (Text 'SHA256 校验失败，当前程序未改动。' 'SHA256 verification failed. The current program was not changed.')
     }
+
     if ($GuiInstaller) {
-        # 使用 Windows 的下载目录（支持用户重定向），保留安装器供用户交互安装。
+        # 使用 Windows 的下载目录（支持用户重定向），保留安装包供用户交互运行。
         $userFolders = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
         $downloads = [Environment]::ExpandEnvironmentVariables([string]$userFolders.'{374DE290-123F-4565-9164-39C4925E467B}')
         if (-not $downloads) { $downloads = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads' }
@@ -193,26 +122,55 @@ try {
         New-Item -ItemType Directory -Path $destination -Force | Out-Null
         $package = Join-Path $destination $asset
         Move-Item -LiteralPath $archive -Destination $package
-        Say "安装包已下载并通过 SHA256 校验：$package" "Installer downloaded and SHA256 verified: $package"
-        Say '请在打开的安装向导中完成安装。' 'Complete installation in the setup wizard.'
-        Start-Process -FilePath $package -Verb Open
+        Say "安装包已下载并通过 SHA256 校验：$package" "Package downloaded and SHA256 verified: $package"
+        if ($asset -match 'portable') {
+            Say '正在打开图形界面……' 'Launching the graphical interface...'
+            Start-Process -FilePath $package
+        } else {
+            Say '请在打开的安装向导中完成安装。' 'Complete installation in the setup wizard.'
+            Start-Process -FilePath $package -Verb Open
+        }
         return
     }
+
     $unpacked = Join-Path $workDir 'unpacked'
-    Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
+    if ($asset.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) {
+        Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
+    } elseif ($asset.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) {
+        New-Item -ItemType Directory -Path $unpacked | Out-Null
+        & $archive --extract $unpacked | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to extract the update package.' }
+    } else {
+        throw "Unsupported update package format: $asset"
+    }
+
     $binary = Join-Path $unpacked 'bin/pingkk.exe'
-    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'The release package does not contain the CLI executable.' }
-    $banner = @(& $binary --help)
-    if ($LASTEXITCODE -ne 0) { throw 'The new version cannot run on this system. The current program was not changed.' }
-    if ($banner.Count -eq 0 -or $banner[0] -notmatch 'v(\d+\.\d+\.\d+)') { throw 'Unable to determine the new program version.' }
-    $newVersion = $Matches[1]
-    if ($tag.TrimStart('v') -ne $newVersion) {
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
+        $binary = Join-Path $unpacked 'pingkk.exe'
+    }
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
+        throw 'The release package does not contain the CLI executable.'
+    }
+
+    $newVersion = $null
+    $verOut = @(& $binary --version 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $verOut.Count -gt 0 -and $verOut[0].Trim() -match '^v?(\d+\.\d+\.\d+)$') {
+        $newVersion = $Matches[1]
+    }
+    if (-not $newVersion) {
+        $banner = @(& $binary --help)
+        if ($LASTEXITCODE -ne 0) { throw 'The new version cannot run on this system. The current program was not changed.' }
+        if ($banner.Count -eq 0 -or $banner[0] -notmatch 'v(\d+\.\d+\.\d+)') { throw 'Unable to determine the new program version.' }
+        $newVersion = $Matches[1]
+    }
+    if ($tag -ne $newVersion) {
         throw 'The executable version does not match the update source. The current program was not changed.'
     }
     if ([Version]$newVersion -le [Version]$CurrentVersion) {
         No-UpdateNeeded $newVersion
         return
     }
+
     $suffix = [Guid]::NewGuid().ToString('N')
     $staged = "$Target.update-$suffix.exe"
     $backup = "$Target.previous-$suffix.exe"

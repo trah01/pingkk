@@ -67,7 +67,7 @@ private:
     QFrame* schemeDivider_;
     QLineEdit* targetEdit_;
     QWidget* portSection_;
-    QLabel* portColon_;
+    QLabel* portLabel_;
     QLineEdit* portEdit_;
     QWidget* runModeSection_;
     QPushButton* onceChip_;

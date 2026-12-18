@@ -1,7 +1,10 @@
 #include "gui/output/gui_event.h"
 #include "gui/output/log_highlighter.h"
+#include "gui/output/report_exporter.h"
 #include "gui/panels/segmented_control.h"
+#include "gui/panels/test_control_bar.h"
 #include "gui/settings_dialog.h"
+#include "gui/support/dialogs.h"
 #include "gui/widgets/latency_wave_widget.h"
 #include "gui/widgets/mode_tab_bar.h"
 #include "gui/widgets/probe_visual_panel.h"
@@ -10,8 +13,11 @@
 #include "cli/output/gui_events.h"
 
 #include <QApplication>
+#include <QDialog>
 #include <QImage>
+#include <QLabel>
 #include <QPainter>
+#include <QTimer>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -97,6 +103,19 @@ void testLogHighlighterNewUdpCopy() {
     check(logToneForLine("Testing 192.168.1.1 port 9999 connectivity........UDP protocol closed (ICMP port unreachable, 2 ms)")
               == LogToneFailure,
           "English UDP closed classifies as failure");
+
+    const QColor okLight = pingkk::gui::colorForLogTone(LogToneSuccess, AppTheme::Light);
+    const QColor errLight = pingkk::gui::colorForLogTone(LogToneFailure, AppTheme::Light);
+    check(okLight.green() > okLight.red() && okLight.green() > okLight.blue(),
+          "Light success log color is green");
+    check(errLight.red() > errLight.green() && errLight.red() > errLight.blue(),
+          "Light failure log color is red");
+    const QColor okDark = pingkk::gui::colorForLogTone(LogToneSuccess, AppTheme::Dark);
+    const QColor errDark = pingkk::gui::colorForLogTone(LogToneFailure, AppTheme::Dark);
+    check(okDark.green() > okDark.red() && okDark.green() > okDark.blue(),
+          "Dark success log color is green");
+    check(errDark.red() > errDark.green() && errDark.red() > errDark.blue(),
+          "Dark failure log color is red");
 }
 
 void testNewMinimalControls(const char* dumpSettingsPath) {
@@ -116,8 +135,10 @@ void testNewMinimalControls(const char* dumpSettingsPath) {
 
     pingkk::gui::setCurrentTheme(AppTheme::Dark);
     check(QString(pingkk::gui::currentPalette().bg) == "#15171b", "Dark palette activates");
+    check(QString(pingkk::gui::currentPalette().accent) == "#0a84ff", "Dark accent uses Apple Blue");
     pingkk::gui::setCurrentTheme(AppTheme::Light);
     check(QString(pingkk::gui::currentPalette().bg) == "#ffffff", "Light palette restores");
+    check(QString(pingkk::gui::currentPalette().accent) == "#007aff", "Light accent uses Apple Blue");
 
     SettingsState state;
     state.theme = AppTheme::Light;
@@ -215,6 +236,75 @@ void testPanelRender(const char* dumpPath) {
     }
 }
 
+void testControlBarDialogAndReport(const char* dumpBarPath,
+                                   const char* dumpDialogPath,
+                                   const char* dumpReportPath) {
+    pingkk::gui::setCurrentTheme(AppTheme::Light);
+
+    pingkk::gui::TestControlBar bar;
+    bar.setStyleSheet(pingkk::gui::mainWindowStyle(AppTheme::Light));
+    bar.setMode(1);
+    bar.setEnglish(false);
+    QLabel* portLabel = bar.findChild<QLabel*>("portFieldLabel");
+    check(portLabel != nullptr && portLabel->text() == QString::fromUtf8("端口"),
+          "TCP port label shows 端口 without colon");
+    bar.setEnglish(true);
+    check(portLabel != nullptr && portLabel->text() == "Port",
+          "English TCP port label shows Port without colon");
+    bar.setEnglish(false);
+    bar.resize(740, 46);
+    bar.show();
+    QApplication::processEvents();
+    if (dumpBarPath != NULL) {
+        check(bar.grab().save(QString::fromUtf8(dumpBarPath), "PNG"), "dump TestControlBar PNG");
+        bar.setMode(7);
+        bar.resize(740, 86);
+        QApplication::processEvents();
+        const QString httpBarPath = QString::fromUtf8(dumpBarPath).replace(".png", "_http.png");
+        check(bar.grab().save(httpBarPath, "PNG"), "dump HTTP TestControlBar PNG");
+    }
+    bar.close();
+
+    pingkk::gui::ReportExportData reportData;
+    reportData.english = false;
+    reportData.localIp = "28.0.20.51";
+    reportData.outputText = QString::fromUtf8(
+        "开始测试……\n"
+        "当前 IP：28.0.20.51\n"
+        "域名 baidu.com 解析为 IP 111.63.65.103\n"
+        "来自 111.63.65.103：时间=45毫秒 TTL=43\n"
+        "对 111.63.65.103 的 443 端口测试........TCP 协议连通（三次握手成功，42毫秒）\n"
+        "对 111.63.65.103 的 81 端口测试........TCP 协议不通（连接超时，1000毫秒）\n"
+        "测试已停止。\n");
+    const QImage reportImg = pingkk::gui::renderReportImage(reportData);
+    check(!reportImg.isNull(), "renderReportImage produces valid image");
+    if (dumpReportPath != NULL) {
+        check(reportImg.save(QString::fromUtf8(dumpReportPath), "PNG"), "dump report PNG");
+    }
+
+    bool grabbedDialog = false;
+    QTimer::singleShot(30, [&]() {
+        QWidget* active = QApplication::activeModalWidget();
+        if (active) {
+            const QPixmap shot = active->grab();
+            grabbedDialog = !shot.isNull();
+            if (dumpDialogPath != NULL) {
+                shot.save(QString::fromUtf8(dumpDialogPath), "PNG");
+            }
+            if (QDialog* dlg = qobject_cast<QDialog*>(active)) {
+                dlg->accept();
+            }
+        }
+    });
+    pingkk::gui::showTextMessage(
+        nullptr,
+        QString::fromUtf8("导出完成"),
+        QString::fromUtf8("报告图片已复制到剪切板，可以直接粘贴发送。"),
+        QString(),
+        pingkk::gui::DialogTone::Success);
+    check(grabbedDialog, "Redesigned alert dialog renders cleanly");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -222,15 +312,22 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     const char* dumpPath = NULL;
     const char* dumpSettingsPath = NULL;
+    const char* dumpBarPath = NULL;
+    const char* dumpDialogPath = NULL;
+    const char* dumpReportPath = NULL;
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::strcmp(argv[i], "--dump") == 0) dumpPath = argv[i + 1];
         if (std::strcmp(argv[i], "--dump-settings") == 0) dumpSettingsPath = argv[i + 1];
+        if (std::strcmp(argv[i], "--dump-bar") == 0) dumpBarPath = argv[i + 1];
+        if (std::strcmp(argv[i], "--dump-dialog") == 0) dumpDialogPath = argv[i + 1];
+        if (std::strcmp(argv[i], "--dump-report") == 0) dumpReportPath = argv[i + 1];
     }
     testEventParsing();
     testLogHighlighterNewUdpCopy();
     testNewMinimalControls(dumpSettingsPath);
     testWaveWidgetStatsAndWindow();
     testPanelRender(dumpPath);
+    testControlBarDialogAndReport(dumpBarPath, dumpDialogPath, dumpReportPath);
     std::cout << "All " << g_passed << " GUI event & widget tests passed.\n";
     return 0;
 }

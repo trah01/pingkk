@@ -92,12 +92,12 @@ void MinimalCheckBox::paintEvent(QPaintEvent*) {
     const QRectF boxRect(0.5, y, boxSize, boxSize);
 
     if (checked) {
-        const QColor fill(enabled ? pal.ink1 : pal.lineStrong);
+        const QColor fill(enabled ? pal.accent : pal.lineStrong);
         painter.setPen(Qt::NoPen);
         painter.setBrush(fill);
         painter.drawRoundedRect(boxRect, 4.0, 4.0);
 
-        QPen checkPen(QColor(pal.bg), 1.8);
+        QPen checkPen(QColor(pal.onAccent), 1.8);
         checkPen.setCapStyle(Qt::RoundCap);
         checkPen.setJoinStyle(Qt::RoundJoin);
         painter.setPen(checkPen);
